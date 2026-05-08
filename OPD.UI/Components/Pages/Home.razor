@@ -1,0 +1,380 @@
+﻿@page "/"
+@using System.Net.Http.Headers
+@using System.Security.Claims
+@using Microsoft.AspNetCore.Components.Authorization
+@using OPD.UI.Models
+@using OPD.UI.Security
+@inject HttpClient Http
+@inject NavigationManager Navigation
+@inject AuthenticationStateProvider AuthenticationStateProvider
+@inject TokenStorageService TokenStorageService
+
+<PageTitle>OPD Dashboard</PageTitle>
+
+<section class="container-fluid py-3 px-2 px-md-4">
+    <div class="p-4 p-md-5 rounded-4 text-white mb-4 shadow"
+         style="background: linear-gradient(120deg, #0f766e 0%, #0ea5e9 60%, #2563eb 100%);">
+        <div class="row align-items-center g-4">
+            <div class="col-12 col-lg-8">
+                <div class="d-flex align-items-center gap-2 mb-2">
+                    <img src="images/opd-logo.svg" alt="OPD Logo" width="44" height="44" class="rounded-circle bg-white p-1" />
+                    <p class="text-uppercase fw-semibold small mb-0" style="letter-spacing: 0.08em;">@DashboardRibbon</p>
+                </div>
+                <h1 class="display-6 fw-bold mb-3">@DashboardTitle</h1>
+                <p class="mb-0 opacity-75">
+                    @DashboardSubtitle
+                </p>
+            </div>
+            <div class="col-12 col-lg-4">
+                <div class="bg-white text-dark rounded-4 p-3 shadow-sm">
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <span class="fw-semibold">Today</span>
+                        <span class="badge text-bg-primary">Live</span>
+                    </div>
+                    <p class="mb-0 text-muted">@DateTime.Now.ToString("dddd, dd MMM yyyy")</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="row g-3 mb-4">
+        @foreach (var stat in ActiveStats)
+        {
+            <div class="col-12 col-sm-6 col-xl-3">
+                <div class="card dashboard-kpi-card border-0 shadow-sm h-100">
+                    <div class="card-body dashboard-kpi-body">
+                        <div class="d-flex justify-content-between align-items-start mb-2">
+                            <span class="small text-uppercase text-muted fw-semibold dashboard-kpi-title">@stat.Title</span>
+                            <span class="badge text-bg-light dashboard-kpi-tag">@stat.Tag</span>
+                        </div>
+                        <h3 class="fw-bold mb-1 dashboard-kpi-value">@stat.Value</h3>
+                        <p class="text-muted mb-0 small dashboard-kpi-subtitle">@stat.Subtitle</p>
+                    </div>
+                </div>
+            </div>
+        }
+    </div>
+
+    @if (!_role.Equals("Admin", StringComparison.OrdinalIgnoreCase))
+    {
+        <div class="row g-4 mb-4">
+            <div class="col-12">
+                <div class="card border-0 shadow-sm h-100">
+                    <div class="card-header bg-white border-0 pt-3">
+                        <h2 class="h5 mb-0">Operational Pulse</h2>
+                    </div>
+                    <div class="card-body">
+                        @foreach (var pulse in ActivePulseItems)
+                        {
+                            <div class="mb-3">
+                                <div class="d-flex justify-content-between small mb-1">
+                                    <span class="fw-semibold">@pulse.Label</span>
+                                    <span class="text-muted">@pulse.Percent%</span>
+                                </div>
+                                <div class="progress" style="height: 9px;">
+                                    <div class="progress-bar @pulse.BarClass" role="progressbar" style="width: @pulse.Percent%"></div>
+                                </div>
+                            </div>
+                        }
+                    </div>
+                </div>
+            </div>
+        </div>
+    }
+
+
+
+    <div class="card border-0 shadow-sm">
+        <div class="card-header bg-white border-0 pt-3 pb-0">
+            <h2 class="h5 mb-0">Module Launchpad</h2>
+        </div>
+        <div class="card-body">
+            <div class="row g-3">
+                @foreach (var module in ActiveModules)
+                {
+                    <div class="col-12 col-md-6 col-xl-4">
+                        <div class="card h-100 border border-light-subtle">
+                            <div class="card-body d-flex flex-column">
+                                <div class="d-flex align-items-center justify-content-between mb-2">
+                                    <h3 class="h6 mb-0">@module.Title</h3>
+                                    <span class="badge @module.BadgeClass">@module.BadgeText</span>
+                                </div>
+                                <p class="text-muted small flex-grow-1 mb-3">@module.Description</p>
+                                <button class="btn @module.ButtonClass btn-sm" @onclick='() => NavigateTo(module.Path)'>Open</button>
+                            </div>
+                        </div>
+                    </div>
+                }
+            </div>
+            <div class="alert alert-info mt-3 mb-0">
+                @RoleHint
+            </div>
+        </div>
+    </div>
+</section>
+
+@code {
+    private bool _isAuthenticated;
+    private string _role = "Guest";
+    private string _displayName = "Guest";
+    private readonly List<AppointmentModel> _adminAppointments = new();
+    private readonly List<DoctorModel> _adminDoctors = new();
+    private readonly List<PatientModel> _adminPatients = new();
+    private readonly List<MedicineModel> _adminMedicines = new();
+    private readonly List<BillingDashboardModel> _adminBillings = new();
+    private readonly List<PrescriptionDashboardModel> _adminPrescriptions = new();
+    private readonly List<UserDashboardModel> _adminUsers = new();
+    private readonly Dictionary<int, string> _doctorNamesById = new();
+    private readonly Dictionary<int, string> _patientNamesById = new();
+
+    private readonly List<StatCard> _publicStats =
+    [
+        new("Daily Throughput", "146", "Patients touched across all desks", "Today"),
+        new("Queue Health", "08 min", "Average wait-to-consultation time", "Average"),
+        new("Clinical Active", "27", "Doctors currently on schedule", "Roster"),
+        new("Payment Closure", "91%", "Bills settled before end-of-day", "KPI")
+    ];
+
+    private IReadOnlyList<StatCard> _adminStats =>
+    [
+        new("Users", _adminUsers.Count.ToString(), "Total registered users", "Access"),
+        new("Doctors", _adminDoctors.Count.ToString(), "Active doctor profiles", "Clinical"),
+        new("Patients", _adminPatients.Count.ToString(), "Registered patient records", "Operations"),
+        new("Appointments", _adminAppointments.Count.ToString(), "Scheduled and tracked visits", "Scheduling")
+    ];
+
+    private readonly List<StatCard> _doctorStats =
+    [
+        new("Consultation Queue", "18 Cases", "Assigned patients in active list", "Today"),
+        new("Follow-up Priority", "07 Cases", "Clinical revisit markers", "Attention"),
+        new("Prescription Readiness", "69%", "Documentation completeness", "Care"),
+        new("Billing Assist", "On", "Downstream handoff for finance", "Workflow")
+    ];
+
+    private readonly List<StatCard> _staffStats =
+    [
+        new("Billing Desk", "Ready", "Staff console open for settlements", "Finance"),
+        new("Pending Bills", "14", "Awaiting payment confirmation", "Today"),
+        new("Collection Trend", "91%", "End-of-day closure ratio", "KPI"),
+        new("Receipt Cycle", "Fast", "Payment to receipt turnaround", "Ops")
+    ];
+
+    private readonly List<PulseItem> _pulseItems =
+    [
+        new("Patient Registration Completion", 86, "bg-success"),
+        new("Appointment Slot Utilization", 74, "bg-primary"),
+        new("Prescription Documentation", 69, "bg-info"),
+        new("Billing Turnaround", 91, "bg-warning")
+    ];
+
+    private readonly List<ModuleCard> _modules =
+    [
+        new("Patient Module", "Capture registration and demographic details.", "/patient", "btn-outline-primary", "text-bg-primary", "Core"),
+        new("Doctor Module", "Manage profiles, specialties, and contact records.", "/doctor", "btn-outline-secondary", "text-bg-secondary", "Clinical"),
+        new("Appointment Module", "Coordinate consultations and time slots.", "/appointment", "btn-outline-success", "text-bg-success", "Scheduling"),
+        new("Billing Module", "Track invoices and payment cycle updates.", "/billing", "btn-outline-warning", "text-bg-warning", "Finance"),
+        new("Medicine Module", "Maintain medicine records and stock notes.", "/medicine", "btn-outline-info", "text-bg-info", "Pharmacy"),
+        new("Prescription Module", "Document treatment and dosage plans.", "/prescription", "btn-outline-dark", "text-bg-dark", "Care Plan"),
+        new("Prescription Details", "Manage prescription detail records.", "/prescriptiondetails", "btn-outline-dark", "text-bg-dark", "Clinical")
+    ];
+
+    protected override async Task OnInitializedAsync()
+    {
+        var authState = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+        var user = authState.User;
+
+        _isAuthenticated = user.Identity?.IsAuthenticated == true;
+
+        if (_isAuthenticated)
+        {
+            _displayName = user.Claims.FirstOrDefault(c => c.Type == ClaimTypes.Name)?.Value
+                ?? user.Claims.FirstOrDefault(c => c.Type == ClaimTypes.Email || c.Type == "email")?.Value
+                ?? "User";
+
+            _role = user.Claims.FirstOrDefault(c => c.Type == ClaimTypes.Role || c.Type == "role")?.Value
+                ?? "User";
+
+            if (_role.Equals("Admin", StringComparison.OrdinalIgnoreCase))
+            {
+                await LoadAdminDashboardDetailsAsync();
+            }
+        }
+    }
+
+    private async Task<bool> EnsureBearerTokenAsync()
+    {
+        var token = await TokenStorageService.GetTokenAsync();
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            return false;
+        }
+
+        Http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return true;
+    }
+
+    private async Task LoadAdminDashboardDetailsAsync()
+    {
+        try
+        {
+            if (!await EnsureBearerTokenAsync())
+            {
+                return;
+            }
+
+            var appointmentsTask = Http.GetFromJsonAsync<List<AppointmentModel>>("api/appointment");
+            var doctorsTask = Http.GetFromJsonAsync<List<DoctorModel>>("api/doctor");
+            var patientsTask = Http.GetFromJsonAsync<List<PatientModel>>("api/patient");
+            var medicinesTask = Http.GetFromJsonAsync<List<MedicineModel>>("api/medicine");
+            var billingsTask = Http.GetFromJsonAsync<List<BillingDashboardModel>>("api/billing");
+            var prescriptionsTask = Http.GetFromJsonAsync<List<PrescriptionDashboardModel>>("api/prescription");
+            var usersTask = Http.GetFromJsonAsync<List<UserDashboardModel>>("api/users");
+
+            await Task.WhenAll(appointmentsTask!, doctorsTask!, patientsTask!, medicinesTask!, billingsTask!, prescriptionsTask!, usersTask!);
+
+            _adminAppointments.Clear();
+            _adminAppointments.AddRange((appointmentsTask.Result ?? new List<AppointmentModel>())
+                .OrderByDescending(a => a.AppointmentDate.Date)
+                .ThenBy(a => a.Timeslot)
+                .ThenBy(a => a.AppointmentId));
+
+            _adminDoctors.Clear();
+            _adminDoctors.AddRange((doctorsTask.Result ?? new List<DoctorModel>()).OrderBy(d => d.Name));
+
+            _adminPatients.Clear();
+            _adminPatients.AddRange((patientsTask.Result ?? new List<PatientModel>()).OrderBy(p => p.Name));
+
+            _adminMedicines.Clear();
+            _adminMedicines.AddRange((medicinesTask.Result ?? new List<MedicineModel>()).OrderBy(m => m.Name));
+
+            _adminBillings.Clear();
+            _adminBillings.AddRange((billingsTask.Result ?? new List<BillingDashboardModel>())
+                .OrderByDescending(b => b.BillDate)
+                .ThenByDescending(b => b.BillId));
+
+            _adminPrescriptions.Clear();
+            _adminPrescriptions.AddRange((prescriptionsTask.Result ?? new List<PrescriptionDashboardModel>())
+                .OrderByDescending(p => p.PrescId));
+
+            _adminUsers.Clear();
+            _adminUsers.AddRange((usersTask.Result ?? new List<UserDashboardModel>())
+                .OrderBy(u => u.FirstName)
+                .ThenBy(u => u.LastName));
+
+            _doctorNamesById.Clear();
+            foreach (var doctor in doctorsTask.Result ?? new List<DoctorModel>())
+            {
+                _doctorNamesById[doctor.DoctorId] = doctor.Name;
+            }
+
+            _patientNamesById.Clear();
+            foreach (var patient in patientsTask.Result ?? new List<PatientModel>())
+            {
+                _patientNamesById[patient.PatientId] = patient.Name;
+            }
+        }
+        catch
+        {
+            // Ignore dashboard detail loading failures so the home page remains usable.
+        }
+    }
+
+    private string GetDoctorNameForAdminDashboard(int doctorId)
+    {
+        return _doctorNamesById.TryGetValue(doctorId, out var name) ? name : $"Doctor #{doctorId}";
+    }
+
+    private string GetPatientNameForAdminDashboard(int patientId)
+    {
+        return _patientNamesById.TryGetValue(patientId, out var name) ? name : $"Patient #{patientId}";
+    }
+
+    private static string GetTimeslotLabel(AppointmentTimeslot timeslot)
+    {
+        var timeslotName = timeslot.ToString();
+        if (timeslotName.StartsWith("Slot", StringComparison.Ordinal)
+            && int.TryParse(timeslotName.AsSpan(4), out var hhmm))
+        {
+            var hours = hhmm / 100;
+            var minutes = hhmm % 100;
+            var slotDateTime = new DateTime(2000, 1, 1, hours, minutes, 0);
+            return slotDateTime.ToString("hh:mm tt");
+        }
+
+        return timeslot switch
+        {
+            AppointmentTimeslot.Morning => "Morning",
+            AppointmentTimeslot.Evening => "Evening",
+            _ => timeslot.ToString()
+        };
+    }
+
+    private string DashboardRibbon => _isAuthenticated ? $"{_role} Workspace" : "OPD Command Center";
+
+    private string DashboardTitle => _isAuthenticated
+        ? $"Welcome, {_displayName}"
+        : "Smarter Outpatient Flow, One Screen Away";
+
+    private string DashboardSubtitle => _role.ToLowerInvariant() switch
+    {
+        "admin" => "You have full operational visibility across clinical, patient, and billing modules.",
+        "doctor" => "Your clinical dashboard focuses on patients, appointments, prescriptions, and treatment continuity.",
+        "staff" => "Your dashboard focuses on billing execution, payment closure, and financial desk productivity.",
+        _ => "Monitor key workflows, route teams faster, and keep patient operations synchronized through a single intelligent home dashboard."
+    };
+
+    private IReadOnlyList<StatCard> ActiveStats => _role.ToLowerInvariant() switch
+    {
+        "admin" => _adminStats,
+        "doctor" => _doctorStats,
+        "staff" => _staffStats,
+        _ => _publicStats
+    };
+
+    private IReadOnlyList<PulseItem> ActivePulseItems => _role.ToLowerInvariant() switch
+    {
+        "staff" =>
+        [
+            new("Invoice Reconciliation", 81, "bg-warning"),
+            new("Payment Collection", 91, "bg-success"),
+            new("Receipt Issuance", 87, "bg-info"),
+            new("Exception Resolution", 63, "bg-danger")
+        ],
+        "doctor" =>
+        [
+            new("Consultation Completion", 78, "bg-primary"),
+            new("Prescription Finalization", 69, "bg-info"),
+            new("Follow-up Planning", 72, "bg-success"),
+            new("Clinical Notes Quality", 84, "bg-warning")
+        ],
+        _ => _pulseItems
+    };
+
+    private IReadOnlyList<ModuleCard> ActiveModules => _role.ToLowerInvariant() switch
+    {
+        "admin" => _modules,
+        "doctor" => _modules.Where(m => m.Path is "/patient" or "/appointment" or "/billing" or "/prescription" or "/prescriptiondetails").ToList(),
+        "staff" => _modules.Where(m => m.Path is "/billing" or "/patient" or "/appointment" or "/prescription" or "/prescriptiondetails").ToList(),
+        _ => _modules.Where(m => m.Path is "/patient" or "/doctor" or "/appointment" or "/billing").ToList()
+    };
+
+    private string RoleHint => _role.ToLowerInvariant() switch
+    {
+        "admin" => "Admin mode: prescription and prescription details screens are available in read-only mode.",
+        "doctor" => "Doctor mode: focus on patient care, appointments, and prescriptions.",
+        "staff" => "Staff mode: prescription and prescription details screens are available in read-only mode.",
+        _ => "Login to unlock a role-tailored dashboard experience."
+    };
+
+    private void NavigateTo(string path)
+    {
+        Navigation.NavigateTo(path, forceLoad: false);
+    }
+
+    private sealed record StatCard(string Title, string Value, string Subtitle, string Tag);
+    private sealed record PulseItem(string Label, int Percent, string BarClass);
+    private sealed record ModuleCard(string Title, string Description, string Path, string ButtonClass, string BadgeClass, string BadgeText);
+    private sealed record BillingDashboardModel(int BillId, int PatientId, int DoctorId, decimal BillAmount, string Status, DateTime BillDate, DateTime? PaidDate);
+    private sealed record PrescriptionDashboardModel(int PrescId, int PatientId, int DoctorId, string Diagnosis, string Treatment);
+    private sealed record UserDashboardModel(int UserId, string FirstName, string LastName, string Email, string Password, string UserType);
+}

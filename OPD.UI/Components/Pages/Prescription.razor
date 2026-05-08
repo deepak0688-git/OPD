@@ -1,0 +1,457 @@
+@page "/prescription"
+@using System.Net.Http.Headers
+@using System.Security.Claims
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Components.Authorization
+@using OPD.UI.Models
+@using OPD.UI.Security
+@attribute [Authorize]
+@inject HttpClient Http
+@inject TokenStorageService TokenStorageService
+@inject NavigationManager Navigation
+@inject AuthenticationStateProvider AuthenticationStateProvider
+
+<PageTitle>Prescription</PageTitle>
+
+<h1>Prescription Management</h1>
+
+@if (_isReadOnlyRole)
+{
+    <div class="alert alert-info" role="alert">
+        You are in read-only mode. Admin and Staff users can view prescriptions but cannot modify them.
+    </div>
+}
+
+@if (!string.IsNullOrWhiteSpace(_statusMessage))
+{
+    <div class="alert @(_isError ? "alert-danger" : "alert-success")" role="alert">
+        @_statusMessage
+    </div>
+}
+
+<div class="row g-4">
+    <div class="col-12 col-lg-5">
+        <div class="card">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <span>@(_isEditMode ? "Edit Prescription" : "Create Prescription")</span>
+                @if (_isEditMode)
+                {
+                    <button class="btn btn-sm btn-outline-secondary" @onclick="ResetFormForCreate" disabled="@_isReadOnlyRole">New</button>
+                }
+            </div>
+            <div class="card-body">
+                <EditForm Model="_form" OnValidSubmit="HandleSaveAsync" FormName="@_formName">
+                    <DataAnnotationsValidator />
+                    <ValidationSummary />
+
+                    <div class="mb-3">
+                        <label class="form-label">Prescription Id</label>
+                        <InputNumber class="form-control" @bind-Value="_form.PrescId" disabled="true" />
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label">Patient</label>
+                        <InputSelect class="form-select" @bind-Value="_form.PatientId" disabled="@_isReadOnlyRole">
+                            <option value="0">Select patient</option>
+                            @foreach (var patient in _patients)
+                            {
+                                <option value="@patient.PatientId">@patient.Name</option>
+                            }
+                        </InputSelect>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label">Doctor</label>
+                        @if (_isDoctorRole)
+                        {
+                            <input class="form-control" value="@GetDoctorName(_form.DoctorId)" disabled />
+                        }
+                        else
+                        {
+                            <InputSelect class="form-select" @bind-Value="_form.DoctorId" disabled="@_isReadOnlyRole">
+                                <option value="0">Select doctor</option>
+                                @foreach (var doctor in _doctors)
+                                {
+                                    <option value="@doctor.DoctorId">@doctor.Name (@doctor.Specialty)</option>
+                                }
+                            </InputSelect>
+                        }
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label">Diagnosis</label>
+                        <InputTextArea class="form-control" rows="3" @bind-Value="_form.Diagnosis" disabled="@_isReadOnlyRole" />
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label">Treatment</label>
+                        <InputTextArea class="form-control" rows="4" @bind-Value="_form.Treatment" disabled="@_isReadOnlyRole" />
+                    </div>
+
+                    @if (!_isReadOnlyRole)
+                    {
+                        <div class="d-flex gap-2">
+                            <button type="submit" class="btn btn-primary" disabled="@_isSaving">@(_isSaving ? "Saving..." : (_isEditMode ? "Update" : "Create"))</button>
+                            <button type="button" class="btn btn-outline-secondary" @onclick="ResetFormForCreate" disabled="@_isSaving">Reset</button>
+                        </div>
+                    }
+                </EditForm>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-12 col-lg-7">
+        <div class="card">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <span>Prescription List</span>
+                <button class="btn btn-sm btn-outline-primary" @onclick="LoadDataAsync" disabled="@_isLoading">Refresh</button>
+            </div>
+            <div class="card-body p-0">
+                @if (_isLoading)
+                {
+                    <p class="m-3">Loading prescriptions...</p>
+                }
+                else if (_prescriptions.Count == 0)
+                {
+                    <p class="m-3">No prescriptions found.</p>
+                }
+                else
+                {
+                    <div class="table-responsive">
+                        <table class="table table-striped table-hover mb-0">
+                            <thead>
+                                <tr>
+                                    <th>Id</th>
+                                    <th>Patient</th>
+                                    <th>Doctor</th>
+                                    <th>Diagnosis</th>
+                                    <th>Treatment</th>
+                                    @if (!_isReadOnlyRole)
+                                    {
+                                        <th class="text-end">Actions</th>
+                                    }
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var item in _prescriptions)
+                                {
+                                    <tr>
+                                        <td>@item.PrescId</td>
+                                        <td>@GetPatientName(item.PatientId)</td>
+                                        <td>@GetDoctorName(item.DoctorId)</td>
+                                        <td>@item.Diagnosis</td>
+                                        <td>@item.Treatment</td>
+                                        @if (!_isReadOnlyRole)
+                                        {
+                                            <td class="text-end">
+                                                <button class="btn btn-sm btn-outline-secondary me-1" @onclick="() => StartEdit(item)">Edit</button>
+                                                <button class="btn btn-sm btn-outline-danger" @onclick="() => DeleteAsync(item.PrescId)">Delete</button>
+                                            </td>
+                                        }
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    private readonly List<PrescriptionModel> _prescriptions = new();
+    private readonly List<DoctorModel> _doctors = new();
+    private readonly List<PatientModel> _patients = new();
+    private PrescriptionModel _form = new();
+    private bool _isLoading;
+    private bool _isSaving;
+    private bool _isEditMode;
+    private bool _isError;
+    private bool _isReadOnlyRole;
+    private bool _isDoctorRole;
+    private string _loggedInEmail = string.Empty;
+    private int? _loggedInUserId;
+    private int? _loggedInDoctorId;
+    private string _statusMessage = string.Empty;
+    private string _formName = "PrescriptionCreateForm";
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!await EnsureBearerTokenAsync())
+        {
+            return;
+        }
+
+        await ResolveRoleAsync();
+        await LoadDataAsync();
+    }
+
+    private async Task ResolveRoleAsync()
+    {
+        var authState = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+        _loggedInEmail = authState.User.Claims.FirstOrDefault(c => c.Type == ClaimTypes.Email || c.Type == "email")?.Value ?? string.Empty;
+        var userIdClaim = authState.User.Claims.FirstOrDefault(c => c.Type == ClaimTypes.NameIdentifier || c.Type == "sub");
+        _loggedInUserId = int.TryParse(userIdClaim?.Value, out var userId) ? userId : null;
+
+        var role = authState.User.Claims.FirstOrDefault(c => c.Type == ClaimTypes.Role || c.Type == "role")?.Value ?? string.Empty;
+        _isDoctorRole = role.Equals("Doctor", StringComparison.OrdinalIgnoreCase);
+        _isReadOnlyRole = role.Equals("Admin", StringComparison.OrdinalIgnoreCase)
+            || role.Equals("Staff", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private async Task<bool> EnsureBearerTokenAsync()
+    {
+        var token = await TokenStorageService.GetTokenAsync();
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            Navigation.NavigateTo("/login", forceLoad: false);
+            return false;
+        }
+
+        Http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return true;
+    }
+
+    private async Task LoadDataAsync()
+    {
+        _isLoading = true;
+        _statusMessage = string.Empty;
+
+        try
+        {
+            if (!await EnsureBearerTokenAsync())
+            {
+                return;
+            }
+
+            var prescriptionsTask = Http.GetFromJsonAsync<List<PrescriptionModel>>("api/prescription");
+            var doctorsTask = Http.GetFromJsonAsync<List<DoctorModel>>("api/doctor");
+            var patientsTask = Http.GetFromJsonAsync<List<PatientModel>>("api/patient");
+
+            await Task.WhenAll(prescriptionsTask!, doctorsTask!, patientsTask!);
+
+            IEnumerable<PrescriptionModel> loadedPrescriptions = (prescriptionsTask.Result ?? new List<PrescriptionModel>()).OrderByDescending(p => p.PrescId);
+            if (_isDoctorRole && _loggedInDoctorId.HasValue)
+            {
+                loadedPrescriptions = loadedPrescriptions.Where(p => p.DoctorId == _loggedInDoctorId.Value);
+            }
+
+            _prescriptions.Clear();
+            _prescriptions.AddRange(loadedPrescriptions);
+
+            _doctors.Clear();
+            _doctors.AddRange((doctorsTask.Result ?? new List<DoctorModel>()).OrderBy(d => d.Name));
+            ResolveLoggedInDoctor();
+
+            var allPatients = patientsTask.Result ?? new List<PatientModel>();
+
+            _patients.Clear();
+            if (_isDoctorRole && _loggedInDoctorId.HasValue)
+            {
+                _patients.AddRange(allPatients
+                    .Where(p => p.DoctorId == _loggedInDoctorId.Value)
+                    .OrderBy(p => p.Name));
+            }
+            else
+            {
+                _patients.AddRange(allPatients.OrderBy(p => p.Name));
+            }
+
+            if (!_isEditMode)
+            {
+                ResetFormForCreate();
+            }
+        }
+        catch
+        {
+            ShowError("Failed to load prescription data.");
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+    private async Task HandleSaveAsync()
+    {
+        if (_isReadOnlyRole)
+        {
+            ShowError("You do not have permission to modify prescriptions.");
+            return;
+        }
+
+        if (_isDoctorRole)
+        {
+            if (_loggedInDoctorId is null)
+            {
+                ShowError("Unable to map the logged-in doctor account to a doctor profile.");
+                return;
+            }
+
+            _form.DoctorId = _loggedInDoctorId.Value;
+        }
+
+        _isSaving = true;
+        _statusMessage = string.Empty;
+
+        try
+        {
+            if (!await EnsureBearerTokenAsync())
+            {
+                return;
+            }
+
+            HttpResponseMessage response;
+            if (_isEditMode)
+            {
+                response = await Http.PutAsJsonAsync($"api/prescription/{_form.PrescId}", _form);
+            }
+            else
+            {
+                response = await Http.PostAsJsonAsync("api/prescription", _form);
+            }
+
+            if (!response.IsSuccessStatusCode)
+            {
+                var details = await response.Content.ReadAsStringAsync();
+                ShowError($"Unable to save prescription. {details}");
+                return;
+            }
+
+            _isError = false;
+            _statusMessage = _isEditMode ? "Prescription updated successfully." : "Prescription created successfully.";
+            await LoadDataAsync();
+            ResetFormForCreate();
+        }
+        catch
+        {
+            ShowError("Unexpected error while saving prescription.");
+        }
+        finally
+        {
+            _isSaving = false;
+        }
+    }
+
+    private void StartEdit(PrescriptionModel item)
+    {
+        if (_isReadOnlyRole)
+        {
+            return;
+        }
+
+        _isEditMode = true;
+        _formName = "PrescriptionEditForm";
+        _statusMessage = string.Empty;
+
+        _form = new PrescriptionModel
+        {
+            PrescId = item.PrescId,
+            PatientId = item.PatientId,
+            DoctorId = (_isDoctorRole && _loggedInDoctorId.HasValue && _loggedInDoctorId.Value != 0)
+                ? _loggedInDoctorId.Value
+                : item.DoctorId,
+            Diagnosis = item.Diagnosis,
+            Treatment = item.Treatment
+        };
+    }
+
+    private async Task DeleteAsync(int prescId)
+    {
+        if (_isReadOnlyRole)
+        {
+            ShowError("You do not have permission to delete prescriptions.");
+            return;
+        }
+
+        _statusMessage = string.Empty;
+
+        try
+        {
+            if (!await EnsureBearerTokenAsync())
+            {
+                return;
+            }
+
+            var response = await Http.DeleteAsync($"api/prescription/{prescId}");
+            if (!response.IsSuccessStatusCode)
+            {
+                var details = await response.Content.ReadAsStringAsync();
+                ShowError($"Unable to delete prescription. {details}");
+                return;
+            }
+
+            _isError = false;
+            _statusMessage = "Prescription deleted successfully.";
+            await LoadDataAsync();
+            ResetFormForCreate();
+        }
+        catch
+        {
+            ShowError("Unexpected error while deleting prescription.");
+        }
+    }
+
+    private void ResetFormForCreate()
+    {
+        _isEditMode = false;
+        _formName = "PrescriptionCreateForm";
+        _statusMessage = string.Empty;
+
+        _form = new PrescriptionModel
+        {
+            PrescId = GetNextPrescId(),
+            PatientId = _patients.FirstOrDefault()?.PatientId ?? 0,
+            DoctorId = (_isDoctorRole && _loggedInDoctorId.HasValue && _loggedInDoctorId.Value != 0)
+                ? _loggedInDoctorId.Value
+                : (_doctors.FirstOrDefault()?.DoctorId ?? 0),
+            Diagnosis = string.Empty,
+            Treatment = string.Empty
+        };
+    }
+
+    private void ResolveLoggedInDoctor()
+    {
+        if (!_isDoctorRole)
+        {
+            _loggedInDoctorId = null;
+            return;
+        }
+
+        if (_loggedInUserId.HasValue)
+        {
+            _loggedInDoctorId = _doctors.FirstOrDefault(d => d.UserId.HasValue && d.UserId.Value == _loggedInUserId.Value)?.DoctorId;
+            if (_loggedInDoctorId.HasValue)
+            {
+                return;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(_loggedInEmail))
+        {
+            _loggedInDoctorId = _doctors.FirstOrDefault(d => d.Email.Equals(_loggedInEmail, StringComparison.OrdinalIgnoreCase))?.DoctorId;
+        }
+    }
+
+    private int GetNextPrescId()
+    {
+        return _prescriptions.Count == 0 ? 1 : _prescriptions.Max(p => p.PrescId) + 1;
+    }
+
+    private string GetDoctorName(int doctorId)
+    {
+        return _doctors.FirstOrDefault(d => d.DoctorId == doctorId)?.Name ?? $"Doctor #{doctorId}";
+    }
+
+    private string GetPatientName(int patientId)
+    {
+        return _patients.FirstOrDefault(p => p.PatientId == patientId)?.Name ?? $"Patient #{patientId}";
+    }
+
+    private void ShowError(string message)
+    {
+        _isError = true;
+        _statusMessage = message;
+    }
+}

@@ -1,0 +1,11 @@
+D:\OPD\OPD.Domain\bin\Debug\net8.0\OPD.Domain.deps.json
+D:\OPD\OPD.Domain\bin\Debug\net8.0\OPD.Domain.dll
+D:\OPD\OPD.Domain\bin\Debug\net8.0\OPD.Domain.pdb
+D:\OPD\OPD.Domain\obj\Debug\net8.0\OPD.Domain.GeneratedMSBuildEditorConfig.editorconfig
+D:\OPD\OPD.Domain\obj\Debug\net8.0\OPD.Domain.AssemblyInfoInputs.cache
+D:\OPD\OPD.Domain\obj\Debug\net8.0\OPD.Domain.AssemblyInfo.cs
+D:\OPD\OPD.Domain\obj\Debug\net8.0\OPD.Domain.csproj.CoreCompileInputs.cache
+D:\OPD\OPD.Domain\obj\Debug\net8.0\OPD.Domain.dll
+D:\OPD\OPD.Domain\obj\Debug\net8.0\refint\OPD.Domain.dll
+D:\OPD\OPD.Domain\obj\Debug\net8.0\OPD.Domain.pdb
+D:\OPD\OPD.Domain\obj\Debug\net8.0\ref\OPD.Domain.dll

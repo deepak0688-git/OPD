@@ -1,0 +1,228 @@
+﻿<script type="module" src="@Assets["Components/Layout/NavMenu.razor.js"]"></script>
+@using System.Security.Claims
+@using OPD.UI.Security
+@implements IDisposable
+@inject AuthenticationStateProvider AuthenticationStateProvider
+@inject NavigationManager Navigation
+@inject JwtAuthenticationStateProvider JwtAuthenticationStateProvider
+
+<div class="top-row ps-3 navbar navbar-dark">
+    <div class="container-fluid">
+        <a class="navbar-brand d-flex align-items-center gap-2" href="">
+            <img src="images/opd-logo.svg" alt="OPD Logo" width="30" height="30" />
+            <span>OPD Management</span>
+        </a>
+    </div>
+</div>
+
+<input type="checkbox" title="Navigation menu" class="navbar-toggler" />
+
+<div id="nav-scrollable" class="nav-scrollable">
+    <nav class="nav flex-column">
+        <div class="nav-item px-3">
+            <NavLink class="nav-link" href="" Match="NavLinkMatch.All">
+                <span class="bi bi-house-door-fill-nav-menu" aria-hidden="true"></span> Home
+            </NavLink>
+        </div>
+
+        @if (_isAdmin)
+        {
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="doctor">
+                    <span class="bi bi-people-fill" aria-hidden="true"></span> Doctor
+                </NavLink>
+            </div>
+
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="patient">
+                    <span class="bi bi-person-lines-fill" aria-hidden="true"></span> Patient
+                </NavLink>
+            </div>
+
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="appointment">
+                    <span class="bi bi-calendar-check" aria-hidden="true"></span> Appointment
+                </NavLink>
+            </div>
+
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="billing">
+                    <span class="bi bi-receipt" aria-hidden="true"></span> Billing
+                </NavLink>
+            </div>
+
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="prescription">
+                    <span class="bi bi-journal-medical" aria-hidden="true"></span> Prescription
+                </NavLink>
+            </div>
+
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="prescriptiondetails">
+                    <span class="bi bi-journal-text" aria-hidden="true"></span> PrescriptionDetails
+                </NavLink>
+            </div>
+
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="medicine">
+                    <span class="bi bi-capsule-pill" aria-hidden="true"></span> Medicine
+                </NavLink>
+            </div>
+        }
+
+        @if (_isDoctor)
+        {
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="patient">
+                    <span class="bi bi-person-lines-fill" aria-hidden="true"></span> Patient
+                </NavLink>
+            </div>
+
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="appointment">
+                    <span class="bi bi-calendar-check" aria-hidden="true"></span> Appointment
+                </NavLink>
+            </div>
+
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="billing">
+                    <span class="bi bi-receipt" aria-hidden="true"></span> Billing
+                </NavLink>
+            </div>
+
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="prescription">
+                    <span class="bi bi-journal-medical" aria-hidden="true"></span> Prescription
+                </NavLink>
+            </div>
+
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="prescriptiondetails">
+                    <span class="bi bi-journal-text" aria-hidden="true"></span> PrescriptionDetails
+                </NavLink>
+            </div>
+        }
+
+        @if (_isStaff)
+        {
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="appointment">
+                    <span class="bi bi-calendar-check" aria-hidden="true"></span> Appointment
+                </NavLink>
+            </div>
+
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="billing">
+                    <span class="bi bi-receipt" aria-hidden="true"></span> Billing
+                </NavLink>
+            </div>
+
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="prescription">
+                    <span class="bi bi-journal-medical" aria-hidden="true"></span> Prescription
+                </NavLink>
+            </div>
+
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="prescriptiondetails">
+                    <span class="bi bi-journal-text" aria-hidden="true"></span> PrescriptionDetails
+                </NavLink>
+            </div>
+        }
+
+        @if (!_isAuthenticated)
+        {
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="login">
+                    <span class="bi bi-box-arrow-in-right" aria-hidden="true"></span> Login
+                </NavLink>
+            </div>
+        }
+
+        @if (_isAuthenticated)
+        {
+            <div class="nav-item px-3">
+                <button class="nav-link btn btn-link text-start p-0" @onclick="LogoutAsync">
+                    <span class="bi bi-box-arrow-right" aria-hidden="true"></span> Logout
+                </button>
+            </div>
+        }
+    </nav>
+</div>
+
+@code {
+    private bool _isAuthenticated;
+    private bool _isAdmin;
+    private bool _isDoctor;
+    private bool _isStaff;
+    private bool _subscribed;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+        {
+            return;
+        }
+
+        await ResolveAuthAndRolesAsync();
+
+        if (!_subscribed)
+        {
+            AuthenticationStateProvider.AuthenticationStateChanged += HandleAuthenticationStateChanged;
+            _subscribed = true;
+        }
+
+        StateHasChanged();
+    }
+
+    private async void HandleAuthenticationStateChanged(Task<AuthenticationState> authStateTask)
+    {
+        try
+        {
+            var authState = await authStateTask;
+            UpdateRoleFlags(authState.User);
+            await InvokeAsync(StateHasChanged);
+        }
+        catch
+        {
+            // Intentionally swallow to keep menu responsive.
+        }
+    }
+
+    private async Task ResolveAuthAndRolesAsync()
+    {
+        var authState = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+        UpdateRoleFlags(authState.User);
+    }
+
+    private void UpdateRoleFlags(ClaimsPrincipal user)
+    {
+        _isAuthenticated = user.Identity?.IsAuthenticated == true;
+
+        var role = JwtAuthenticationStateProvider.CurrentUserType;
+        if (string.IsNullOrWhiteSpace(role))
+        {
+            role = user.Claims.FirstOrDefault(c => c.Type == ClaimTypes.Role || c.Type == "role")?.Value ?? string.Empty;
+        }
+
+        _isAdmin = _isAuthenticated && role.Equals("Admin", StringComparison.OrdinalIgnoreCase);
+        _isDoctor = _isAuthenticated && role.Equals("Doctor", StringComparison.OrdinalIgnoreCase);
+        _isStaff = _isAuthenticated && role.Equals("Staff", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private async Task LogoutAsync()
+    {
+        await JwtAuthenticationStateProvider.MarkUserAsLoggedOutAsync();
+        Navigation.NavigateTo("/login", forceLoad: false);
+    }
+
+    public void Dispose()
+    {
+        if (_subscribed)
+        {
+            AuthenticationStateProvider.AuthenticationStateChanged -= HandleAuthenticationStateChanged;
+            _subscribed = false;
+        }
+    }
+}
+

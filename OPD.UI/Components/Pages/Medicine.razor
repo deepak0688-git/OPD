@@ -1,0 +1,490 @@
+@page "/medicine"
+@using System.Net.Http.Headers
+@using Microsoft.AspNetCore.Authorization
+@using OPD.UI.Models
+@using OPD.UI.Security
+@attribute [Authorize]
+@inject HttpClient Http
+@inject TokenStorageService TokenStorageService
+@inject IJSRuntime JS
+@inject NavigationManager Navigation
+
+<PageTitle>Medicine</PageTitle>
+
+<h1>Medicine Management</h1>
+
+@if (!string.IsNullOrWhiteSpace(_statusMessage))
+{
+    <div class="alert @(_isError ? "alert-danger" : "alert-success")" role="alert">
+        @_statusMessage
+    </div>
+}
+
+<div class="row g-4">
+    <div class="col-12 col-lg-5">
+        <div class="card">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <span>@(_isEditMode ? "Edit Medicine" : "Create Medicine")</span>
+                @if (_isEditMode)
+                {
+                    <button class="btn btn-sm btn-outline-secondary" @onclick="ResetFormForCreate">New</button>
+                }
+            </div>
+            <div class="card-body">
+                <EditForm Model="_form" OnValidSubmit="HandleSaveAsync" FormName="@_formName">
+                    <DataAnnotationsValidator />
+                    <ValidationSummary />
+
+                    <div class="mb-3">
+                        <label class="form-label">Medicine Id</label>
+                        <InputNumber class="form-control" @bind-Value="_form.MedId" disabled="true" />
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label">Name</label>
+                        <InputText class="form-control" @bind-Value="_form.Name" />
+                    </div>
+
+                    <div class="row g-3 mb-3">
+                        <div class="col-12 col-md-6">
+                            <label class="form-label">Mfg Date</label>
+                            <InputDate class="form-control" @bind-Value="_form.MfgDate" />
+                        </div>
+                        <div class="col-12 col-md-6">
+                            <label class="form-label">Exp Date</label>
+                            <InputDate class="form-control" @bind-Value="_form.ExpDate" />
+                        </div>
+                    </div>
+
+                    <div class="row g-3 mb-3">
+                        <div class="col-12 col-md-6">
+                            <label class="form-label">Quantity</label>
+                            <InputNumber class="form-control" @bind-Value="_form.Quantity" />
+                        </div>
+                        <div class="col-12 col-md-6">
+                            <label class="form-label">Price</label>
+                            <InputNumber class="form-control" @bind-Value="_form.Price" />
+                        </div>
+                    </div>
+
+                    <div class="d-flex gap-2">
+                        <button type="submit" class="btn btn-primary" disabled="@_isSaving">@(_isSaving ? "Saving..." : (_isEditMode ? "Update" : "Create"))</button>
+                        <button type="button" class="btn btn-outline-secondary" @onclick="ResetFormForCreate" disabled="@_isSaving">Reset</button>
+                    </div>
+                </EditForm>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-12 col-lg-7">
+        <div class="card">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <span>Medicine List</span>
+                <button class="btn btn-sm btn-outline-primary" @onclick="LoadMedicinesAsync" disabled="@_isLoading">Refresh</button>
+            </div>
+            <div class="card-body p-0">
+                <div class="p-3 border-bottom">
+                    <div class="row g-2 align-items-end">
+                        <div class="col-12 col-md-5">
+                            <label class="form-label mb-1">Search</label>
+                            <input class="form-control form-control-sm" @bind="SearchTerm" @bind:event="oninput" placeholder="Name or Id" />
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <label class="form-label mb-1">Sort By</label>
+                            <select class="form-select form-select-sm" @bind="SortField">
+                                <option value="Id">Id</option>
+                                <option value="Name">Name</option>
+                                <option value="MfgDate">Mfg Date</option>
+                                <option value="ExpDate">Exp Date</option>
+                                <option value="Quantity">Quantity</option>
+                                <option value="Price">Price</option>
+                            </select>
+                        </div>
+                        <div class="col-6 col-md-2">
+                            <label class="form-label mb-1">Page Size</label>
+                            <select class="form-select form-select-sm" @bind="PageSize">
+                                <option value="5">5</option>
+                                <option value="10">10</option>
+                                <option value="20">20</option>
+                            </select>
+                        </div>
+                        <div class="col-12 col-md-2">
+                            <button class="btn btn-sm btn-outline-secondary w-100" @onclick="ToggleSortDirection">
+                                @(_sortDescending ? "Descending" : "Ascending")
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                @if (_isLoading)
+                {
+                    <p class="m-3">Loading medicines...</p>
+                }
+                else if (_medicines.Count == 0)
+                {
+                    <p class="m-3">No medicines found.</p>
+                }
+                else
+                {
+                    var filteredCount = GetFilteredSortedMedicines().Count();
+                    var pagedMedicines = GetPagedMedicines();
+                    var totalPages = GetTotalPages();
+
+                    if (filteredCount == 0)
+                    {
+                        <p class="m-3">No medicines match your search.</p>
+                    }
+
+                    <div class="table-responsive">
+                        <table class="table table-striped table-hover mb-0">
+                            <thead>
+                                <tr>
+                                    <th>Id</th>
+                                    <th>Name</th>
+                                    <th>Mfg</th>
+                                    <th>Exp</th>
+                                    <th>Qty</th>
+                                    <th>Price</th>
+                                    <th class="text-end">Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var item in pagedMedicines)
+                                {
+                                    <tr>
+                                        <td>@item.MedId</td>
+                                        <td>@item.Name</td>
+                                        <td>@item.MfgDate.ToString("dd MMM yyyy")</td>
+                                        <td>@item.ExpDate.ToString("dd MMM yyyy")</td>
+                                        <td>@item.Quantity</td>
+                                        <td>@item.Price.ToString("0.00")</td>
+                                        <td class="text-end">
+                                            <button class="btn btn-sm btn-outline-secondary me-1" @onclick="() => StartEdit(item)">Edit</button>
+                                            <button class="btn btn-sm btn-outline-danger" @onclick="() => DeleteMedicineAsync(item.MedId)">Delete</button>
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+
+                    @if (filteredCount > 0)
+                    {
+                        <div class="d-flex justify-content-between align-items-center p-3 border-top">
+                            <small>Showing @pagedMedicines.Count of @filteredCount medicines</small>
+                            <div class="d-flex align-items-center gap-2">
+                                <button class="btn btn-sm btn-outline-secondary" @onclick="PreviousPage" disabled="@(_currentPage <= 1)">Previous</button>
+                                <span>Page @_currentPage / @totalPages</span>
+                                <button class="btn btn-sm btn-outline-secondary" @onclick="NextPage" disabled="@(_currentPage >= totalPages)">Next</button>
+                            </div>
+                        </div>
+                    }
+                }
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    private readonly List<MedicineModel> _medicines = new();
+    private MedicineModel _form = new();
+    private bool _isLoading;
+    private bool _isSaving;
+    private bool _isEditMode;
+    private bool _isError;
+    private string _statusMessage = string.Empty;
+    private string _formName = "MedicineCreateForm";
+    private string _searchTerm = string.Empty;
+    private string _sortField = "Id";
+    private bool _sortDescending;
+    private int _pageSize = 10;
+    private int _currentPage = 1;
+
+    private string SearchTerm
+    {
+        get => _searchTerm;
+        set
+        {
+            _searchTerm = value;
+            _currentPage = 1;
+        }
+    }
+
+    private string SortField
+    {
+        get => _sortField;
+        set
+        {
+            _sortField = value;
+            _currentPage = 1;
+        }
+    }
+
+    private int PageSize
+    {
+        get => _pageSize;
+        set
+        {
+            _pageSize = value;
+            _currentPage = 1;
+            EnsurePageInRange();
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!await EnsureBearerTokenAsync())
+        {
+            return;
+        }
+
+        await LoadMedicinesAsync();
+    }
+
+    private async Task<bool> EnsureBearerTokenAsync()
+    {
+        var token = await TokenStorageService.GetTokenAsync();
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            Navigation.NavigateTo("/login", forceLoad: false);
+            return false;
+        }
+
+        Http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return true;
+    }
+
+    private async Task LoadMedicinesAsync()
+    {
+        _isLoading = true;
+        _statusMessage = string.Empty;
+
+        try
+        {
+            if (!await EnsureBearerTokenAsync())
+            {
+                return;
+            }
+
+            var medicines = await Http.GetFromJsonAsync<List<MedicineModel>>("api/medicine") ?? new List<MedicineModel>();
+            _medicines.Clear();
+            _medicines.AddRange(medicines.OrderBy(m => m.MedId));
+            EnsurePageInRange();
+
+            if (!_isEditMode)
+            {
+                ResetFormForCreate();
+            }
+        }
+        catch
+        {
+            ShowError("Failed to load medicines.");
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+    private async Task HandleSaveAsync()
+    {
+        _isSaving = true;
+        _statusMessage = string.Empty;
+
+        try
+        {
+            if (!await EnsureBearerTokenAsync())
+            {
+                return;
+            }
+
+            HttpResponseMessage response;
+            if (_isEditMode)
+            {
+                response = await Http.PutAsJsonAsync($"api/medicine/{_form.MedId}", _form);
+            }
+            else
+            {
+                response = await Http.PostAsJsonAsync("api/medicine", _form);
+            }
+
+            if (!response.IsSuccessStatusCode)
+            {
+                var details = await response.Content.ReadAsStringAsync();
+                ShowError($"Unable to save medicine. {details}");
+                return;
+            }
+
+            _isError = false;
+            _statusMessage = _isEditMode ? "Medicine updated successfully." : "Medicine created successfully.";
+
+            await LoadMedicinesAsync();
+            ResetFormForCreate();
+        }
+        catch
+        {
+            ShowError("Unexpected error while saving medicine.");
+        }
+        finally
+        {
+            _isSaving = false;
+        }
+    }
+
+    private void StartEdit(MedicineModel item)
+    {
+        _isEditMode = true;
+        _formName = "MedicineEditForm";
+        _statusMessage = string.Empty;
+
+        _form = new MedicineModel
+        {
+            MedId = item.MedId,
+            Name = item.Name,
+            MfgDate = item.MfgDate,
+            ExpDate = item.ExpDate,
+            Quantity = item.Quantity,
+            Price = item.Price
+        };
+    }
+
+    private async Task DeleteMedicineAsync(int medId)
+    {
+        var confirmed = await JS.InvokeAsync<bool>("confirm", $"Delete medicine #{medId}?");
+        if (!confirmed)
+        {
+            return;
+        }
+
+        try
+        {
+            if (!await EnsureBearerTokenAsync())
+            {
+                return;
+            }
+
+            var response = await Http.DeleteAsync($"api/medicine/{medId}");
+            if (!response.IsSuccessStatusCode)
+            {
+                ShowError("Unable to delete medicine.");
+                return;
+            }
+
+            _isError = false;
+            _statusMessage = "Medicine deleted successfully.";
+            await LoadMedicinesAsync();
+            EnsurePageInRange();
+        }
+        catch
+        {
+            ShowError("Unexpected error while deleting medicine.");
+        }
+    }
+
+    private void ResetFormForCreate()
+    {
+        _isEditMode = false;
+        _formName = "MedicineCreateForm";
+        _form = new MedicineModel
+        {
+            MedId = GetNextMedicineId(),
+            MfgDate = DateTime.Today,
+            ExpDate = DateTime.Today.AddYears(1),
+            Quantity = 0,
+            Price = 1.00m
+        };
+    }
+
+    private int GetNextMedicineId()
+    {
+        return _medicines.Count == 0 ? 1 : _medicines.Max(m => m.MedId) + 1;
+    }
+
+    private IEnumerable<MedicineModel> GetFilteredSortedMedicines()
+    {
+        var query = _medicines.AsEnumerable();
+
+        if (!string.IsNullOrWhiteSpace(_searchTerm))
+        {
+            var term = _searchTerm.Trim();
+            query = query.Where(m =>
+                m.Name.Contains(term, StringComparison.OrdinalIgnoreCase)
+                || m.MedId.ToString().Contains(term, StringComparison.OrdinalIgnoreCase));
+        }
+
+        query = _sortField switch
+        {
+            "Name" => _sortDescending ? query.OrderByDescending(m => m.Name) : query.OrderBy(m => m.Name),
+            "MfgDate" => _sortDescending ? query.OrderByDescending(m => m.MfgDate) : query.OrderBy(m => m.MfgDate),
+            "ExpDate" => _sortDescending ? query.OrderByDescending(m => m.ExpDate) : query.OrderBy(m => m.ExpDate),
+            "Quantity" => _sortDescending ? query.OrderByDescending(m => m.Quantity) : query.OrderBy(m => m.Quantity),
+            "Price" => _sortDescending ? query.OrderByDescending(m => m.Price) : query.OrderBy(m => m.Price),
+            _ => _sortDescending ? query.OrderByDescending(m => m.MedId) : query.OrderBy(m => m.MedId)
+        };
+
+        return query;
+    }
+
+    private List<MedicineModel> GetPagedMedicines()
+    {
+        var skip = (_currentPage - 1) * _pageSize;
+        return GetFilteredSortedMedicines()
+            .Skip(skip)
+            .Take(_pageSize)
+            .ToList();
+    }
+
+    private int GetTotalPages()
+    {
+        var count = GetFilteredSortedMedicines().Count();
+        if (count == 0)
+        {
+            return 1;
+        }
+
+        return (int)Math.Ceiling(count / (double)_pageSize);
+    }
+
+    private void EnsurePageInRange()
+    {
+        var totalPages = GetTotalPages();
+        if (_currentPage > totalPages)
+        {
+            _currentPage = totalPages;
+        }
+
+        if (_currentPage < 1)
+        {
+            _currentPage = 1;
+        }
+    }
+
+    private void ToggleSortDirection()
+    {
+        _sortDescending = !_sortDescending;
+        _currentPage = 1;
+    }
+
+    private void PreviousPage()
+    {
+        if (_currentPage > 1)
+        {
+            _currentPage--;
+        }
+    }
+
+    private void NextPage()
+    {
+        var totalPages = GetTotalPages();
+        if (_currentPage < totalPages)
+        {
+            _currentPage++;
+        }
+    }
+
+    private void ShowError(string message)
+    {
+        _isError = true;
+        _statusMessage = message;
+    }
+}

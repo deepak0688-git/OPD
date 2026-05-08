@@ -1,0 +1,89 @@
+@page "/login"
+@using System.ComponentModel.DataAnnotations
+@using OPD.UI.Models
+@using OPD.UI.Security
+@inject HttpClient Http
+@inject IJSRuntime JS
+@inject NavigationManager Navigation
+@inject JwtAuthenticationStateProvider AuthenticationStateProvider
+
+<PageTitle>Login</PageTitle>
+
+<h1>Login</h1>
+
+<EditForm Model="_model" OnValidSubmit="HandleLoginAsync" FormName="LoginForm">
+    <DataAnnotationsValidator />
+    <ValidationSummary />
+
+    <div class="mb-3">
+        <label for="email" class="form-label">Email</label>
+        <InputText id="email" class="form-control" @bind-Value="_model.Email" />
+    </div>
+
+    <div class="mb-3">
+        <label for="password" class="form-label">Password</label>
+        <InputText id="password" class="form-control" type="password" @bind-Value="_model.Password" />
+    </div>
+
+    <button type="submit" class="btn btn-primary" disabled="@_isBusy">@(_isBusy ? "Signing in..." : "Login")</button>
+</EditForm>
+
+@code {
+    private readonly LoginFormModel _model = new();
+    private bool _isBusy;
+
+    private async Task HandleLoginAsync()
+    {
+        if (_isBusy)
+        {
+            return;
+        }
+
+        _isBusy = true;
+        try
+        {
+            var request = new AuthLoginRequest
+            {
+                Email = _model.Email,
+                Password = _model.Password
+            };
+
+            var response = await Http.PostAsJsonAsync("api/auth/login", request);
+            if (!response.IsSuccessStatusCode)
+            {
+                var errorMessage = await response.Content.ReadAsStringAsync();
+                await JS.InvokeVoidAsync("alert", string.IsNullOrWhiteSpace(errorMessage) ? "Invalid credentials" : errorMessage);
+                return;
+            }
+
+            var payload = await response.Content.ReadFromJsonAsync<AuthLoginResponse>();
+            if (payload is null || string.IsNullOrWhiteSpace(payload.Token))
+            {
+                await JS.InvokeVoidAsync("alert", "Invalid credentials");
+                return;
+            }
+
+            await AuthenticationStateProvider.MarkUserAsAuthenticatedAsync(payload.Token);
+            await JS.InvokeVoidAsync("alert", "Login successful");
+            Navigation.NavigateTo("/", forceLoad: false);
+        }
+        catch
+        {
+            await JS.InvokeVoidAsync("alert", "Invalid credentials");
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+
+    private sealed class LoginFormModel
+    {
+        [Required]
+        [EmailAddress]
+        public string Email { get; set; } = string.Empty;
+
+        [Required]
+        public string Password { get; set; } = string.Empty;
+    }
+}

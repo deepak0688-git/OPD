@@ -1,0 +1,481 @@
+@page "/doctor"
+@using System.Net.Http.Headers
+@using Microsoft.AspNetCore.Authorization
+@using OPD.UI.Models
+@using OPD.UI.Security
+@attribute [Authorize]
+@inject HttpClient Http
+@inject TokenStorageService TokenStorageService
+@inject IJSRuntime JS
+@inject NavigationManager Navigation
+
+<PageTitle>Doctor</PageTitle>
+
+<h1>Doctor Management</h1>
+
+@if (!string.IsNullOrWhiteSpace(_statusMessage))
+{
+    <div class="alert @(_isError ? "alert-danger" : "alert-success")" role="alert">
+        @_statusMessage
+    </div>
+}
+
+<div class="row g-4">
+    <div class="col-12 col-lg-5">
+        <div class="card">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <span>@(_isEditMode ? "Edit Doctor" : "Create Doctor")</span>
+                @if (_isEditMode)
+                {
+                    <button class="btn btn-sm btn-outline-secondary" @onclick="ResetFormForCreate">New</button>
+                }
+            </div>
+            <div class="card-body">
+                <EditForm Model="_form" OnValidSubmit="HandleSaveAsync" FormName="@_formName">
+                    <DataAnnotationsValidator />
+                    <ValidationSummary />
+
+                    <div class="mb-3">
+                        <label class="form-label">Doctor Id</label>
+                        <InputNumber class="form-control" @bind-Value="_form.DoctorId" disabled="true" />
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label">Name</label>
+                        <InputText class="form-control" @bind-Value="_form.Name" />
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label">Email</label>
+                        <InputText class="form-control" @bind-Value="_form.Email" />
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label">Mobile</label>
+                        <InputText class="form-control" @bind-Value="_form.Mobile" />
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label">Specialty</label>
+                        <InputText class="form-control" @bind-Value="_form.Specialty" />
+                    </div>
+
+                    <div class="d-flex gap-2">
+                        <button type="submit" class="btn btn-primary" disabled="@_isSaving">@(_isSaving ? "Saving..." : (_isEditMode ? "Update" : "Create"))</button>
+                        <button type="button" class="btn btn-outline-secondary" @onclick="ResetFormForCreate" disabled="@_isSaving">Reset</button>
+                    </div>
+                </EditForm>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-12 col-lg-7">
+        <div class="card">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <span>Doctor List</span>
+                <button class="btn btn-sm btn-outline-primary" @onclick="LoadDoctorsAsync" disabled="@_isLoading">Refresh</button>
+            </div>
+            <div class="card-body p-0">
+                <div class="p-3 border-bottom">
+                    <div class="row g-2 align-items-end">
+                        <div class="col-12 col-md-5">
+                            <label class="form-label mb-1">Search</label>
+                            <input class="form-control form-control-sm" @bind="SearchTerm" @bind:event="oninput" placeholder="Name, Email, Mobile, Specialty, or Id" />
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <label class="form-label mb-1">Sort By</label>
+                            <select class="form-select form-select-sm" @bind="SortField">
+                                <option value="Id">Id</option>
+                                <option value="Name">Name</option>
+                                <option value="Email">Email</option>
+                                <option value="Mobile">Mobile</option>
+                                <option value="Specialty">Specialty</option>
+                            </select>
+                        </div>
+                        <div class="col-6 col-md-2">
+                            <label class="form-label mb-1">Page Size</label>
+                            <select class="form-select form-select-sm" @bind="PageSize">
+                                <option value="5">5</option>
+                                <option value="10">10</option>
+                                <option value="20">20</option>
+                            </select>
+                        </div>
+                        <div class="col-12 col-md-2">
+                            <button class="btn btn-sm btn-outline-secondary w-100" @onclick="ToggleSortDirection">
+                                @(_sortDescending ? "Descending" : "Ascending")
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                @if (_isLoading)
+                {
+                    <p class="m-3">Loading doctors...</p>
+                }
+                else if (_doctors.Count == 0)
+                {
+                    <p class="m-3">No doctors found.</p>
+                }
+                else
+                {
+                    var filteredCount = GetFilteredSortedDoctors().Count();
+                    var pagedDoctors = GetPagedDoctors();
+                    var totalPages = GetTotalPages();
+
+                    if (filteredCount == 0)
+                    {
+                        <p class="m-3">No doctors match your search.</p>
+                    }
+
+                    <div class="table-responsive">
+                        <table class="table table-striped table-hover mb-0">
+                            <thead>
+                                <tr>
+                                    <th>Id</th>
+                                    <th>Name</th>
+                                    <th>Email</th>
+                                    <th>Mobile</th>
+                                    <th>Specialty</th>
+                                    <th class="text-end">Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var item in pagedDoctors)
+                                {
+                                    <tr>
+                                        <td>@item.DoctorId</td>
+                                        <td>@item.Name</td>
+                                        <td>@item.Email</td>
+                                        <td>@item.Mobile</td>
+                                        <td>@item.Specialty</td>
+                                        <td class="text-end">
+                                            <button class="btn btn-sm btn-outline-secondary me-1" @onclick="() => StartEdit(item)">Edit</button>
+                                            <button class="btn btn-sm btn-outline-danger" @onclick="() => DeleteDoctorAsync(item.DoctorId)">Delete</button>
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+
+                    @if (filteredCount > 0)
+                    {
+                        <div class="d-flex justify-content-between align-items-center p-3 border-top">
+                            <small>Showing @pagedDoctors.Count of @filteredCount doctors</small>
+                            <div class="d-flex align-items-center gap-2">
+                                <button class="btn btn-sm btn-outline-secondary" @onclick="PreviousPage" disabled="@(_currentPage <= 1)">Previous</button>
+                                <span>Page @_currentPage / @totalPages</span>
+                                <button class="btn btn-sm btn-outline-secondary" @onclick="NextPage" disabled="@(_currentPage >= totalPages)">Next</button>
+                            </div>
+                        </div>
+                    }
+                }
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    private readonly List<DoctorModel> _doctors = new();
+    private DoctorModel _form = new();
+    private bool _isLoading;
+    private bool _isSaving;
+    private bool _isEditMode;
+    private bool _isError;
+    private string _statusMessage = string.Empty;
+    private string _formName = "DoctorCreateForm";
+    private string _searchTerm = string.Empty;
+    private string _sortField = "Id";
+    private bool _sortDescending;
+    private int _pageSize = 10;
+    private int _currentPage = 1;
+
+    private string SearchTerm
+    {
+        get => _searchTerm;
+        set
+        {
+            _searchTerm = value;
+            _currentPage = 1;
+        }
+    }
+
+    private string SortField
+    {
+        get => _sortField;
+        set
+        {
+            _sortField = value;
+            _currentPage = 1;
+        }
+    }
+
+    private int PageSize
+    {
+        get => _pageSize;
+        set
+        {
+            _pageSize = value;
+            _currentPage = 1;
+            EnsurePageInRange();
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!await EnsureBearerTokenAsync())
+        {
+            return;
+        }
+
+        await LoadDoctorsAsync();
+    }
+
+    private async Task<bool> EnsureBearerTokenAsync()
+    {
+        var token = await TokenStorageService.GetTokenAsync();
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            Navigation.NavigateTo("/login", forceLoad: false);
+            return false;
+        }
+
+        Http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return true;
+    }
+
+    private async Task LoadDoctorsAsync()
+    {
+        _isLoading = true;
+        _statusMessage = string.Empty;
+
+        try
+        {
+            if (!await EnsureBearerTokenAsync())
+            {
+                return;
+            }
+
+            var doctors = await Http.GetFromJsonAsync<List<DoctorModel>>("api/doctor") ?? new List<DoctorModel>();
+            _doctors.Clear();
+            _doctors.AddRange(doctors.OrderBy(d => d.DoctorId));
+            EnsurePageInRange();
+
+            if (!_isEditMode)
+            {
+                ResetFormForCreate();
+            }
+        }
+        catch
+        {
+            ShowError("Failed to load doctors.");
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+    private async Task HandleSaveAsync()
+    {
+        _isSaving = true;
+        _statusMessage = string.Empty;
+
+        try
+        {
+            if (!await EnsureBearerTokenAsync())
+            {
+                return;
+            }
+
+            HttpResponseMessage response;
+            if (_isEditMode)
+            {
+                response = await Http.PutAsJsonAsync($"api/doctor/{_form.DoctorId}", _form);
+            }
+            else
+            {
+                response = await Http.PostAsJsonAsync("api/doctor", _form);
+            }
+
+            if (!response.IsSuccessStatusCode)
+            {
+                var details = await response.Content.ReadAsStringAsync();
+                ShowError($"Unable to save doctor. {details}");
+                return;
+            }
+
+            _isError = false;
+            _statusMessage = _isEditMode ? "Doctor updated successfully." : "Doctor created successfully.";
+
+            await LoadDoctorsAsync();
+            ResetFormForCreate();
+        }
+        catch
+        {
+            ShowError("Unexpected error while saving doctor.");
+        }
+        finally
+        {
+            _isSaving = false;
+        }
+    }
+
+    private void StartEdit(DoctorModel item)
+    {
+        _isEditMode = true;
+        _formName = "DoctorEditForm";
+        _statusMessage = string.Empty;
+
+        _form = new DoctorModel
+        {
+            DoctorId = item.DoctorId,
+            Name = item.Name,
+            Email = item.Email,
+            Mobile = item.Mobile,
+            Specialty = item.Specialty
+        };
+    }
+
+    private async Task DeleteDoctorAsync(int doctorId)
+    {
+        var confirmed = await JS.InvokeAsync<bool>("confirm", $"Delete doctor #{doctorId}?");
+        if (!confirmed)
+        {
+            return;
+        }
+
+        try
+        {
+            if (!await EnsureBearerTokenAsync())
+            {
+                return;
+            }
+
+            var response = await Http.DeleteAsync($"api/doctor/{doctorId}");
+            if (!response.IsSuccessStatusCode)
+            {
+                ShowError("Unable to delete doctor.");
+                return;
+            }
+
+            _isError = false;
+            _statusMessage = "Doctor deleted successfully.";
+            await LoadDoctorsAsync();
+            EnsurePageInRange();
+        }
+        catch
+        {
+            ShowError("Unexpected error while deleting doctor.");
+        }
+    }
+
+    private void ResetFormForCreate()
+    {
+        _isEditMode = false;
+        _formName = "DoctorCreateForm";
+        _form = new DoctorModel
+        {
+            DoctorId = GetNextDoctorId(),
+            Name = string.Empty,
+            Email = string.Empty,
+            Mobile = string.Empty,
+            Specialty = string.Empty
+        };
+    }
+
+    private int GetNextDoctorId()
+    {
+        return _doctors.Count == 0 ? 1 : _doctors.Max(d => d.DoctorId) + 1;
+    }
+
+    private IEnumerable<DoctorModel> GetFilteredSortedDoctors()
+    {
+        var query = _doctors.AsEnumerable();
+
+        if (!string.IsNullOrWhiteSpace(_searchTerm))
+        {
+            var term = _searchTerm.Trim();
+            query = query.Where(d =>
+                d.Name.Contains(term, StringComparison.OrdinalIgnoreCase)
+                || d.Email.Contains(term, StringComparison.OrdinalIgnoreCase)
+                || d.Mobile.Contains(term, StringComparison.OrdinalIgnoreCase)
+                || d.Specialty.Contains(term, StringComparison.OrdinalIgnoreCase)
+                || d.DoctorId.ToString().Contains(term, StringComparison.OrdinalIgnoreCase));
+        }
+
+        query = _sortField switch
+        {
+            "Name" => _sortDescending ? query.OrderByDescending(d => d.Name) : query.OrderBy(d => d.Name),
+            "Email" => _sortDescending ? query.OrderByDescending(d => d.Email) : query.OrderBy(d => d.Email),
+            "Mobile" => _sortDescending ? query.OrderByDescending(d => d.Mobile) : query.OrderBy(d => d.Mobile),
+            "Specialty" => _sortDescending ? query.OrderByDescending(d => d.Specialty) : query.OrderBy(d => d.Specialty),
+            _ => _sortDescending ? query.OrderByDescending(d => d.DoctorId) : query.OrderBy(d => d.DoctorId)
+        };
+
+        return query;
+    }
+
+    private List<DoctorModel> GetPagedDoctors()
+    {
+        var skip = (_currentPage - 1) * _pageSize;
+        return GetFilteredSortedDoctors()
+            .Skip(skip)
+            .Take(_pageSize)
+            .ToList();
+    }
+
+    private int GetTotalPages()
+    {
+        var count = GetFilteredSortedDoctors().Count();
+        if (count == 0)
+        {
+            return 1;
+        }
+
+        return (int)Math.Ceiling(count / (double)_pageSize);
+    }
+
+    private void EnsurePageInRange()
+    {
+        var totalPages = GetTotalPages();
+        if (_currentPage > totalPages)
+        {
+            _currentPage = totalPages;
+        }
+
+        if (_currentPage < 1)
+        {
+            _currentPage = 1;
+        }
+    }
+
+    private void ToggleSortDirection()
+    {
+        _sortDescending = !_sortDescending;
+        _currentPage = 1;
+    }
+
+    private void PreviousPage()
+    {
+        if (_currentPage > 1)
+        {
+            _currentPage--;
+        }
+    }
+
+    private void NextPage()
+    {
+        var totalPages = GetTotalPages();
+        if (_currentPage < totalPages)
+        {
+            _currentPage++;
+        }
+    }
+
+    private void ShowError(string message)
+    {
+        _isError = true;
+        _statusMessage = message;
+    }
+}

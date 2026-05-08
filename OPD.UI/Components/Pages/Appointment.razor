@@ -1,0 +1,858 @@
+@page "/appointment"
+@using System.Globalization
+@using System.Net.Http.Headers
+@using System.Security.Claims
+@using Microsoft.AspNetCore.Authorization
+@using OPD.UI.Models
+@using OPD.UI.Security
+@attribute [Authorize]
+@inject HttpClient Http
+@inject TokenStorageService TokenStorageService
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+@inject AuthenticationStateProvider AuthenticationStateProvider
+
+<PageTitle>Appointment Booking</PageTitle>
+
+<div class="appointment-shell">
+    <section class="appointment-hero mb-4">
+        <div>
+            <p class="appointment-kicker">Smart Scheduling</p>
+            <h1>Appointment Booking Calendar</h1>
+            <p class="appointment-subtitle">Book patient visits from a single calendar, using already registered doctors and patients.</p>
+        </div>
+        <div class="appointment-summary-grid">
+            <div class="appointment-summary-card">
+                <span>Selected Date</span>
+                <strong>@SelectedDateDisplay</strong>
+            </div>
+            <div class="appointment-summary-card">
+                <span>Scheduled Visits</span>
+                <strong>@SelectedDateAppointments.Count</strong>
+            </div>
+            <div class="appointment-summary-card">
+                <span>Registered Doctors</span>
+                <strong>@_doctors.Count</strong>
+            </div>
+            <div class="appointment-summary-card">
+                <span>Registered Patients</span>
+                <strong>@_patients.Count</strong>
+            </div>
+        </div>
+    </section>
+
+    @if (!string.IsNullOrWhiteSpace(_statusMessage))
+    {
+        <div class="alert @(_isError ? "alert-danger" : "alert-success")" role="alert">
+            @_statusMessage
+        </div>
+    }
+
+    <div class="row g-4 align-items-start">
+        <div class="col-12 col-xl-7">
+            <div class="appointment-panel h-100">
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                    <div>
+                        <p class="appointment-panel-kicker">Monthly View</p>
+                        <h2 class="mb-0">@CurrentMonthLabel</h2>
+                    </div>
+                    <div class="d-flex gap-2">
+                        <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="PreviousMonth">Previous</button>
+                        <button type="button" class="btn btn-outline-primary btn-sm" @onclick="JumpToToday">Today</button>
+                        <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="NextMonth">Next</button>
+                    </div>
+                </div>
+
+                <div class="appointment-weekdays">
+                    @foreach (var weekday in Weekdays)
+                    {
+                        <div>@weekday</div>
+                    }
+                </div>
+
+                <div class="appointment-calendar-grid">
+                    @foreach (var day in CalendarDays)
+                    {
+                        var count = GetAppointmentCount(day.Date);
+                        var isSelected = day.Date.Date == _selectedDate.Date;
+                        var cellClass = $"appointment-day {(day.IsCurrentMonth ? string.Empty : "appointment-day--muted")} {(isSelected ? "appointment-day--selected" : string.Empty)}";
+
+                        <button type="button" class="@cellClass" @onclick="() => HandleCalendarDayClick(day.Date)">
+                            <span class="appointment-day-number">@day.Date.Day</span>
+                            @if (count > 0)
+                            {
+                                <span class="badge rounded-pill text-bg-primary">@count booking@(count > 1 ? "s" : string.Empty)</span>
+                            }
+                            else
+                            {
+                                <span class="appointment-day-empty">Open slots</span>
+                            }
+                        </button>
+                    }
+                </div>
+            </div>
+        </div>
+
+        <div class="col-12 col-xl-5">
+            <div class="appointment-panel mb-4">
+                <div class="d-flex justify-content-between align-items-center gap-2 mb-3">
+                    <div>
+                        <p class="appointment-panel-kicker">Booking Form</p>
+                        <h2 class="mb-0">@(IsRescheduleMode ? "Reschedule Appointment" : $"Schedule for {SelectedDateDisplay}")</h2>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="ResetForm" disabled="@_isSaving">Reset</button>
+                </div>
+
+                @if (IsRescheduleMode)
+                {
+                    <div class="alert alert-warning mb-3" role="alert">
+                        Reschedule mode is active for appointment id @_rescheduleSourceAppointmentId.
+                        Select a new date and timeslot, then submit.
+                    </div>
+                }
+
+                <EditForm Model="_form" OnValidSubmit="BookAppointmentAsync" FormName="AppointmentBookingForm">
+                    <DataAnnotationsValidator />
+                    <ValidationSummary />
+
+                    <div class="mb-3">
+                        <label class="form-label">Appointment Id</label>
+                        <InputNumber class="form-control" @bind-Value="_form.AppointmentId" disabled="true" />
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label">Appointment Date</label>
+                        <InputDate class="form-control" @bind-Value="_form.AppointmentDate" @bind-Value:after="HandleAppointmentDateChangedAsync" />
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label">Doctor</label>
+                        <InputSelect class="form-select" @bind-Value="_form.DoctorId" @bind-Value:after="HandleDoctorChangedAsync" disabled="@((IsRescheduleMode || _isDoctorRole))">
+                            <option value="0">Select a registered doctor</option>
+                            @foreach (var doctor in _doctors)
+                            {
+                                <option value="@doctor.DoctorId">@doctor.Name (@doctor.Specialty)</option>
+                            }
+                        </InputSelect>
+                        @if (SelectedDoctor is not null)
+                        {
+                            <div class="appointment-meta-note mt-2">
+                                <strong>@SelectedDoctor.Name</strong>
+                                <span>@SelectedDoctor.Specialty</span>
+                                <span>@SelectedDoctor.Mobile</span>
+                            </div>
+                        }
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label">Patient</label>
+                        <InputSelect class="form-select" @bind-Value="_form.PatientId" @bind-Value:after="HandlePatientChangedAsync" disabled="@IsRescheduleMode">
+                            <option value="0">Select a registered patient</option>
+                            @foreach (var patient in _patients)
+                            {
+                                <option value="@patient.PatientId">@patient.Name</option>
+                            }
+                        </InputSelect>
+                        @if (SelectedPatient is not null)
+                        {
+                            <div class="appointment-meta-note mt-2">
+                                <strong>@SelectedPatient.Name</strong>
+                                <span>@SelectedPatient.City</span>
+                                <span>@SelectedPatient.Mobile</span>
+                            </div>
+                        }
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label">Timeslot</label>
+                        <InputSelect class="form-select" @bind-Value="_form.Timeslot" @bind-Value:after="HandleTimeslotChangedAsync">
+                            @foreach (var slot in BookableTimeslots)
+                            {
+                                <option value="@slot">@GetTimeslotLabel(slot)</option>
+                            }
+                        </InputSelect>
+                    </div>
+
+                    <div class="appointment-slot-status mb-3 @(_slotAvailable ? "appointment-slot-status--available" : "appointment-slot-status--unavailable")">
+                        <div>
+                            <strong>@(_slotAvailable ? "Slot available" : "Slot unavailable")</strong>
+                            <p class="mb-0">@_slotStatusMessage</p>
+                        </div>
+                    </div>
+
+                    <button type="submit" class="btn btn-primary w-100" disabled="@(!_slotAvailable || _isSaving)">
+                        @(_isSaving ? (IsRescheduleMode ? "Rescheduling appointment..." : "Booking appointment...") : (IsRescheduleMode ? "Submit Reschedule" : "Book Appointment"))
+                    </button>
+                </EditForm>
+            </div>
+
+            <div class="appointment-panel">
+                <div class="d-flex justify-content-between align-items-center gap-2 mb-3">
+                    <div>
+                        <p class="appointment-panel-kicker">Daily Schedule</p>
+                        <h2 class="mb-0">Appointments on @SelectedDateDisplay</h2>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-outline-primary" @onclick="LoadDataAsync" disabled="@_isLoading">Refresh</button>
+                </div>
+
+                @if (_isLoading)
+                {
+                    <p class="mb-0">Loading appointments...</p>
+                }
+                else if (SelectedDateAppointments.Count == 0)
+                {
+                    <p class="mb-0">No appointments booked for this date yet.</p>
+                }
+                else
+                {
+                    <div class="appointment-agenda">
+                        @foreach (var appointment in SelectedDateAppointments)
+                        {
+                            <article class="appointment-agenda-item">
+                                <div>
+                                    <span class="badge rounded-pill text-bg-light border">@GetTimeslotLabel(appointment.Timeslot)</span>
+                                    <h3>@GetPatientName(appointment.PatientId)</h3>
+                                    <p class="mb-1">Doctor: @GetDoctorName(appointment.DoctorId)</p>
+                                    <small class="text-muted">Status: @appointment.Status</small>
+                                </div>
+                                @if (!appointment.Status.Equals("Completed", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    <button type="button" class="btn btn-sm btn-outline-danger" @onclick="() => CancelAppointmentAsync(appointment.AppointmentId)">Cancel</button>
+                                    @if (!appointment.Status.Equals("Cancelled", StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        <button type="button" class="btn btn-sm btn-outline-success" @onclick="() => CompleteAppointmentAsync(appointment.AppointmentId)">Complete</button>
+                                    }
+                                    <button type="button" class="btn btn-sm btn-outline-danger" @onclick="() => DeleteAppointmentAsync(appointment.AppointmentId)">Delete</button>
+                                }
+                            </article>
+                        }
+                    </div>
+                }
+            </div>
+        </div>
+    </div>
+
+    @if (_isDetailsPopupOpen)
+    {
+        <div class="modal fade show d-block" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="appointmentDetailsTitle">
+            <div class="modal-dialog modal-lg modal-dialog-scrollable">
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <h5 class="modal-title" id="appointmentDetailsTitle">Booked Appointments - @PopupDateDisplay</h5>
+                        <button type="button" class="btn-close" aria-label="Close" @onclick="CloseAppointmentPopup"></button>
+                    </div>
+                    <div class="modal-body">
+                        @if (PopupAppointments.Count == 0)
+                        {
+                            <p class="mb-0">No booked appointments found for this date.</p>
+                        }
+                        else
+                        {
+                            <div class="appointment-agenda">
+                                @foreach (var appointment in PopupAppointments)
+                                {
+                                    <article class="appointment-agenda-item">
+                                        <div>
+                                            <span class="badge rounded-pill text-bg-light border">@GetTimeslotLabel(appointment.Timeslot)</span>
+                                            <h3>@GetPatientName(appointment.PatientId)</h3>
+                                            <p class="mb-1">Doctor: @GetDoctorName(appointment.DoctorId)</p>
+                                            <small class="text-muted">Appointment Id: @appointment.AppointmentId | Status: @appointment.Status</small>
+                                        </div>
+                                        @if (!appointment.Status.Equals("Completed", StringComparison.OrdinalIgnoreCase))
+                                        {
+                                            <div class="d-flex gap-2 align-items-center">
+                                                <button type="button" class="btn btn-sm btn-outline-primary" @onclick="() => OpenRescheduleInForm(appointment)">Edit/Reschedule</button>
+                                                @if (!appointment.Status.Equals("Cancelled", StringComparison.OrdinalIgnoreCase))
+                                                {
+                                                    <button type="button" class="btn btn-sm btn-outline-success" @onclick="() => CompleteAppointmentAsync(appointment.AppointmentId)">Complete</button>
+                                                }
+                                                <button type="button" class="btn btn-sm btn-outline-danger" @onclick="() => DeleteAppointmentAsync(appointment.AppointmentId)">Delete</button>
+                                            </div>
+                                        }
+                                    </article>
+                                }
+                            </div>
+                        }
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-outline-secondary" @onclick="CloseAppointmentPopup">Close</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="modal-backdrop fade show" @onclick="CloseAppointmentPopup"></div>
+    }
+</div>
+
+@code {
+    private static readonly string[] Weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    private static readonly IReadOnlyList<AppointmentTimeslot> BookableTimeslots = Enum.GetValues<AppointmentTimeslot>()
+        .Where(slot => slot.ToString().StartsWith("Slot", StringComparison.Ordinal))
+        .OrderBy(GetTimeslotOrder)
+        .ToList();
+
+    private readonly List<AppointmentModel> _appointments = new();
+    private readonly List<DoctorModel> _doctors = new();
+    private readonly List<PatientModel> _patients = new();
+    private AppointmentModel _form = new();
+    private bool _isLoading;
+    private bool _isSaving;
+    private bool _isError;
+    private bool _isDoctorRole;
+    private int? _loggedInUserId;
+    private int? _loggedInDoctorId;
+    private bool _slotAvailable = true;
+    private bool _isDetailsPopupOpen;
+    private int? _rescheduleSourceAppointmentId;
+    private string _statusMessage = string.Empty;
+    private string _slotStatusMessage = "Pick a doctor, patient, and timeslot to book the visit.";
+    private DateTime _selectedDate = DateTime.Today;
+    private DateTime _visibleMonth = new(DateTime.Today.Year, DateTime.Today.Month, 1);
+    private DateTime _popupDate = DateTime.Today;
+
+    private string CurrentMonthLabel => _visibleMonth.ToString("MMMM yyyy", CultureInfo.InvariantCulture);
+
+    private string SelectedDateDisplay => _selectedDate.ToString("dddd, dd MMM yyyy", CultureInfo.InvariantCulture);
+
+    private bool IsRescheduleMode => _rescheduleSourceAppointmentId.HasValue;
+
+    private string PopupDateDisplay => _popupDate.ToString("dddd, dd MMM yyyy", CultureInfo.InvariantCulture);
+
+    private IReadOnlyList<CalendarDay> CalendarDays => BuildCalendarDays();
+
+    private List<AppointmentModel> SelectedDateAppointments => _appointments
+        .Where(a => a.AppointmentDate.Date == _selectedDate.Date && !a.Status.Equals("Cancelled", StringComparison.OrdinalIgnoreCase))
+        .OrderBy(a => GetTimeslotOrder(a.Timeslot))
+        .ThenBy(a => a.AppointmentId)
+        .ToList();
+
+    private List<AppointmentModel> PopupAppointments => GetAppointmentsForDate(_popupDate).ToList();
+
+    private DoctorModel? SelectedDoctor => _doctors.FirstOrDefault(d => d.DoctorId == _form.DoctorId);
+
+    private PatientModel? SelectedPatient => _patients.FirstOrDefault(p => p.PatientId == _form.PatientId);
+
+    protected override async Task OnInitializedAsync()
+    {
+        _form = CreateDefaultForm();
+
+        if (!await EnsureBearerTokenAsync())
+        {
+            return;
+        }
+
+        await ResolveRoleAsync();
+        await LoadDataAsync();
+    }
+
+    private async Task<bool> EnsureBearerTokenAsync()
+    {
+        var token = await TokenStorageService.GetTokenAsync();
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            Navigation.NavigateTo("/login", forceLoad: false);
+            return false;
+        }
+
+        Http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return true;
+    }
+
+    private async Task LoadDataAsync()
+    {
+        _isLoading = true;
+        _statusMessage = string.Empty;
+
+        try
+        {
+            if (!await EnsureBearerTokenAsync())
+            {
+                return;
+            }
+
+            var appointmentsTask = Http.GetFromJsonAsync<List<AppointmentModel>>("api/appointment");
+            var doctorsTask = Http.GetFromJsonAsync<List<DoctorModel>>("api/doctor");
+            var patientsTask = Http.GetFromJsonAsync<List<PatientModel>>("api/patient");
+
+            await Task.WhenAll(appointmentsTask!, doctorsTask!, patientsTask!);
+
+            _doctors.Clear();
+            _doctors.AddRange((doctorsTask.Result ?? new List<DoctorModel>()).OrderBy(d => d.Name));
+
+            ResolveLoggedInDoctor();
+
+            if (_isDoctorRole && _loggedInDoctorId.HasValue && _loggedInUserId.HasValue)
+            {
+                var currentDoctor = _doctors.FirstOrDefault(d => d.UserId.HasValue && d.UserId.Value == _loggedInUserId.Value);
+                if (currentDoctor is not null)
+                {
+                    _doctors.Clear();
+                    _doctors.Add(currentDoctor);
+                }
+            }
+
+            var appointmentItems = appointmentsTask.Result ?? new List<AppointmentModel>();
+            if (_isDoctorRole && _loggedInDoctorId.HasValue)
+            {
+                appointmentItems = appointmentItems.Where(a => a.DoctorId == _loggedInDoctorId.Value).ToList();
+            }
+
+            _appointments.Clear();
+            _appointments.AddRange(appointmentItems.OrderBy(a => a.AppointmentDate).ThenBy(a => a.Timeslot));
+
+            _patients.Clear();
+            _patients.AddRange((patientsTask.Result ?? new List<PatientModel>()).OrderBy(p => p.Name));
+
+            SyncSelectedDate();
+            ResetForm();
+        }
+        catch
+        {
+            ShowError("Failed to load appointment calendar data.");
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+    private async Task ResolveRoleAsync()
+    {
+        var authState = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+        var userIdClaim = authState.User.Claims.FirstOrDefault(c => c.Type == ClaimTypes.NameIdentifier || c.Type == "sub");
+        _loggedInUserId = int.TryParse(userIdClaim?.Value, out var userId) ? userId : null;
+
+        var role = authState.User.Claims.FirstOrDefault(c => c.Type == ClaimTypes.Role || c.Type == "role")?.Value ?? string.Empty;
+        _isDoctorRole = role.Equals("Doctor", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void ResolveLoggedInDoctor()
+    {
+        if (!_isDoctorRole)
+        {
+            _loggedInDoctorId = null;
+            return;
+        }
+
+        if (!_loggedInUserId.HasValue)
+        {
+            _loggedInDoctorId = null;
+            return;
+        }
+
+        _loggedInDoctorId = _doctors.FirstOrDefault(d => d.UserId.HasValue && d.UserId.Value == _loggedInUserId.Value)?.DoctorId;
+    }
+
+    private async Task BookAppointmentAsync()
+    {
+        _isSaving = true;
+        _statusMessage = string.Empty;
+
+        try
+        {
+            if (!await EnsureBearerTokenAsync())
+            {
+                return;
+            }
+
+            await RefreshSlotAvailabilityAsync();
+            if (!_slotAvailable)
+            {
+                ShowError(_slotStatusMessage);
+                return;
+            }
+
+            HttpResponseMessage response;
+            if (IsRescheduleMode)
+            {
+                response = await Http.PostAsJsonAsync(
+                    $"api/appointment/{_rescheduleSourceAppointmentId!.Value}/reschedule",
+                    new AppointmentReschedulePayload
+                    {
+                        NewDate = _form.AppointmentDate,
+                        NewTimeslot = _form.Timeslot
+                    });
+            }
+            else
+            {
+                response = await Http.PostAsJsonAsync("api/appointment", _form);
+            }
+
+            if (!response.IsSuccessStatusCode)
+            {
+                var details = await response.Content.ReadAsStringAsync();
+                ShowError($"Unable to {(IsRescheduleMode ? "reschedule" : "book")} appointment. {details}");
+                return;
+            }
+
+            _isError = false;
+            _statusMessage = IsRescheduleMode
+                ? $"Appointment #{_rescheduleSourceAppointmentId} rescheduled successfully."
+                : $"Appointment booked for {GetPatientName(_form.PatientId)} with {GetDoctorName(_form.DoctorId)}.";
+
+            _rescheduleSourceAppointmentId = null;
+            await LoadDataAsync();
+        }
+        catch
+        {
+            ShowError(IsRescheduleMode
+                ? "Unexpected error while rescheduling appointment."
+                : "Unexpected error while booking appointment.");
+        }
+        finally
+        {
+            _isSaving = false;
+        }
+    }
+
+    private async Task CancelAppointmentAsync(int appointmentId)
+    {
+        _statusMessage = string.Empty;
+
+        try
+        {
+            if (!await EnsureBearerTokenAsync())
+            {
+                return;
+            }
+
+            var response = await Http.PostAsync($"api/appointment/{appointmentId}/cancel", content: null);
+            if (!response.IsSuccessStatusCode)
+            {
+                var details = await response.Content.ReadAsStringAsync();
+                ShowError($"Unable to cancel appointment. {details}");
+                return;
+            }
+
+            _isError = false;
+            _statusMessage = "Appointment cancelled successfully.";
+            await LoadDataAsync();
+        }
+        catch
+        {
+            ShowError("Unexpected error while cancelling appointment.");
+        }
+    }
+
+    private async Task CompleteAppointmentAsync(int appointmentId)
+    {
+        _statusMessage = string.Empty;
+
+        try
+        {
+            if (!await EnsureBearerTokenAsync())
+            {
+                return;
+            }
+
+            var appointment = _appointments.FirstOrDefault(a => a.AppointmentId == appointmentId);
+            if (appointment is null)
+            {
+                ShowError($"Appointment #{appointmentId} not found.");
+                return;
+            }
+
+            appointment.Status = "Completed";
+            var response = await Http.PutAsJsonAsync($"api/appointment/{appointmentId}", appointment);
+            if (!response.IsSuccessStatusCode)
+            {
+                var details = await response.Content.ReadAsStringAsync();
+                ShowError($"Unable to complete appointment. {details}");
+                return;
+            }
+
+            _isError = false;
+            _statusMessage = $"Appointment #{appointmentId} marked completed.";
+            await LoadDataAsync();
+        }
+        catch
+        {
+            ShowError("Unexpected error while completing appointment.");
+        }
+    }
+
+    private async Task DeleteAppointmentAsync(int appointmentId)
+    {
+        _statusMessage = string.Empty;
+
+        try
+        {
+            var confirmed = await JS.InvokeAsync<bool>("confirm", $"Are you sure you want to delete appointment #{appointmentId}?");
+            if (!confirmed)
+            {
+                return;
+            }
+
+            if (!await EnsureBearerTokenAsync())
+            {
+                return;
+            }
+
+            var response = await Http.DeleteAsync($"api/appointment/{appointmentId}");
+            if (!response.IsSuccessStatusCode)
+            {
+                var details = await response.Content.ReadAsStringAsync();
+                ShowError($"Unable to delete appointment. {details}");
+                return;
+            }
+
+            if (_rescheduleSourceAppointmentId == appointmentId)
+            {
+                _rescheduleSourceAppointmentId = null;
+            }
+
+            _isError = false;
+            _statusMessage = $"Appointment #{appointmentId} deleted successfully.";
+            await LoadDataAsync();
+        }
+        catch
+        {
+            ShowError("Unexpected error while deleting appointment.");
+        }
+    }
+
+    private void PreviousMonth()
+    {
+        _visibleMonth = _visibleMonth.AddMonths(-1);
+    }
+
+    private void NextMonth()
+    {
+        _visibleMonth = _visibleMonth.AddMonths(1);
+    }
+
+    private void JumpToToday()
+    {
+        _selectedDate = DateTime.Today;
+        _visibleMonth = new DateTime(_selectedDate.Year, _selectedDate.Month, 1);
+        _form.AppointmentDate = _selectedDate;
+        _ = RefreshSlotAvailabilityAsync();
+    }
+
+    private void SelectDate(DateTime date)
+    {
+        _selectedDate = date.Date;
+        _visibleMonth = new DateTime(date.Year, date.Month, 1);
+        _form.AppointmentDate = _selectedDate;
+        _statusMessage = string.Empty;
+        _ = RefreshSlotAvailabilityAsync();
+    }
+
+    private void HandleCalendarDayClick(DateTime date)
+    {
+        SelectDate(date);
+
+        if (GetAppointmentCount(date) == 0)
+        {
+            CloseAppointmentPopup();
+            return;
+        }
+
+        _popupDate = date.Date;
+        _isDetailsPopupOpen = true;
+    }
+
+    private void CloseAppointmentPopup()
+    {
+        _isDetailsPopupOpen = false;
+    }
+
+    private void ResetForm()
+    {
+        _rescheduleSourceAppointmentId = null;
+        _form = CreateDefaultForm();
+        _ = RefreshSlotAvailabilityAsync();
+    }
+
+    private void OpenRescheduleInForm(AppointmentModel appointment)
+    {
+        _rescheduleSourceAppointmentId = appointment.AppointmentId;
+        _selectedDate = appointment.AppointmentDate.Date;
+        _visibleMonth = new DateTime(_selectedDate.Year, _selectedDate.Month, 1);
+
+        _form = new AppointmentModel
+        {
+            AppointmentId = appointment.AppointmentId,
+            AppointmentDate = appointment.AppointmentDate.Date,
+            DoctorId = appointment.DoctorId,
+            PatientId = appointment.PatientId,
+            Timeslot = appointment.Timeslot,
+            Status = appointment.Status
+        };
+
+        _isDetailsPopupOpen = false;
+        _isError = false;
+        _statusMessage = $"Editing appointment #{appointment.AppointmentId}. Change date and timeslot, then submit reschedule.";
+        _ = RefreshSlotAvailabilityAsync();
+    }
+
+    private AppointmentModel CreateDefaultForm()
+    {
+        return new AppointmentModel
+        {
+            AppointmentId = GetNextAppointmentId(),
+            AppointmentDate = _selectedDate.Date,
+            DoctorId = (_isDoctorRole && _loggedInDoctorId.HasValue) ? _loggedInDoctorId.Value : 0,
+            PatientId = 0,
+            Timeslot = BookableTimeslots.FirstOrDefault(),
+            Status = "Scheduled"
+        };
+    }
+
+    private int GetNextAppointmentId()
+    {
+        return _appointments.Count == 0 ? 1 : _appointments.Max(a => a.AppointmentId) + 1;
+    }
+
+    private void SyncSelectedDate()
+    {
+        if (_selectedDate == default)
+        {
+            _selectedDate = DateTime.Today;
+        }
+
+        _selectedDate = _selectedDate.Date;
+        _visibleMonth = new DateTime(_selectedDate.Year, _selectedDate.Month, 1);
+    }
+
+    private IReadOnlyList<CalendarDay> BuildCalendarDays()
+    {
+        var firstDay = new DateTime(_visibleMonth.Year, _visibleMonth.Month, 1);
+        var gridStart = firstDay.AddDays(-(int)firstDay.DayOfWeek);
+        var days = new List<CalendarDay>(42);
+
+        for (var index = 0; index < 42; index++)
+        {
+            var date = gridStart.AddDays(index);
+            days.Add(new CalendarDay(date, date.Month == _visibleMonth.Month));
+        }
+
+        return days;
+    }
+
+    private int GetAppointmentCount(DateTime date)
+    {
+        return GetAppointmentsForDate(date).Count();
+    }
+
+    private IEnumerable<AppointmentModel> GetAppointmentsForDate(DateTime date)
+    {
+        return _appointments
+            .Where(a => a.AppointmentDate.Date == date.Date && !a.Status.Equals("Cancelled", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(a => GetTimeslotOrder(a.Timeslot))
+            .ThenBy(a => a.AppointmentId);
+    }
+
+    private string GetDoctorName(int doctorId)
+    {
+        return _doctors.FirstOrDefault(d => d.DoctorId == doctorId)?.Name ?? $"Doctor #{doctorId}";
+    }
+
+    private string GetPatientName(int patientId)
+    {
+        return _patients.FirstOrDefault(p => p.PatientId == patientId)?.Name ?? $"Patient #{patientId}";
+    }
+
+    private string GetTimeslotLabel(AppointmentTimeslot timeslot)
+    {
+        var timeslotName = timeslot.ToString();
+        if (timeslotName.StartsWith("Slot", StringComparison.Ordinal)
+            && int.TryParse(timeslotName.AsSpan(4), out var hhmm))
+        {
+            var hours = hhmm / 100;
+            var minutes = hhmm % 100;
+            var slotDateTime = new DateTime(2000, 1, 1, hours, minutes, 0);
+            return slotDateTime.ToString("hh:mm tt", CultureInfo.InvariantCulture);
+        }
+
+        return timeslot switch
+        {
+            AppointmentTimeslot.Morning => "Morning (9:00 AM - 1:00 PM)",
+            AppointmentTimeslot.Evening => "Evening (4:00 PM - 8:00 PM)",
+            _ => timeslot.ToString()
+        };
+    }
+
+    private static int GetTimeslotOrder(AppointmentTimeslot timeslot)
+    {
+        var timeslotName = timeslot.ToString();
+        if (timeslotName.StartsWith("Slot", StringComparison.Ordinal)
+            && int.TryParse(timeslotName.AsSpan(4), out var hhmm))
+        {
+            return hhmm;
+        }
+
+        return timeslot switch
+        {
+            AppointmentTimeslot.Morning => 900,
+            AppointmentTimeslot.Evening => 1600,
+            _ => int.MaxValue
+        };
+    }
+
+    private async Task HandleAppointmentDateChangedAsync()
+    {
+        _selectedDate = _form.AppointmentDate.Date;
+        _visibleMonth = new DateTime(_selectedDate.Year, _selectedDate.Month, 1);
+        await RefreshSlotAvailabilityAsync();
+    }
+
+    private Task HandleDoctorChangedAsync()
+    {
+        return RefreshSlotAvailabilityAsync();
+    }
+
+    private Task HandleTimeslotChangedAsync()
+    {
+        return RefreshSlotAvailabilityAsync();
+    }
+
+    private Task HandlePatientChangedAsync()
+    {
+        return RefreshSlotAvailabilityAsync();
+    }
+
+    private async Task RefreshSlotAvailabilityAsync()
+    {
+        if (_form.DoctorId <= 0)
+        {
+            _slotAvailable = true;
+            _slotStatusMessage = "Choose a registered doctor to validate the time slot.";
+            await InvokeAsync(StateHasChanged);
+            return;
+        }
+
+        try
+        {
+            var excludeParam = IsRescheduleMode ? $"&excludeAppointmentId={_rescheduleSourceAppointmentId!.Value}" : string.Empty;
+            var url = $"api/appointment/slot-available?doctorId={_form.DoctorId}&appointmentDate={Uri.EscapeDataString(_form.AppointmentDate.ToString("O", CultureInfo.InvariantCulture))}&timeslot={(int)_form.Timeslot}{excludeParam}";
+            var available = await Http.GetFromJsonAsync<bool>(url);
+            _slotAvailable = available;
+            _slotStatusMessage = available
+                ? "The selected doctor is available for this date and timeslot."
+                : "This doctor already has an appointment in the selected timeslot.";
+        }
+        catch
+        {
+            _slotAvailable = false;
+            _slotStatusMessage = "Unable to verify slot availability right now.";
+        }
+
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private void ShowError(string message)
+    {
+        _isError = true;
+        _statusMessage = message;
+    }
+
+    private sealed record CalendarDay(DateTime Date, bool IsCurrentMonth);
+
+    private sealed class AppointmentReschedulePayload
+    {
+        public DateTime NewDate { get; set; }
+
+        public AppointmentTimeslot NewTimeslot { get; set; }
+    }
+}

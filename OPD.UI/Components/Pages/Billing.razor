@@ -1,0 +1,899 @@
+@page "/billing"
+@using System.Net.Http.Headers
+@using System.Security.Claims
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Components.Authorization
+@using OPD.UI.Models
+@using OPD.UI.Security
+@attribute [Authorize]
+@inject HttpClient Http
+@inject TokenStorageService TokenStorageService
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+@inject AuthenticationStateProvider AuthenticationStateProvider
+
+<PageTitle>Billing</PageTitle>
+
+<h1>@(_isDoctorRole ? "Doctor Billing Dashboard" : "Billing Management")</h1>
+
+@if (_isDoctorRole)
+{
+    <div class="alert alert-info" role="alert">
+        Viewing bills only for patients you have diagnosed. The totals below summarize all treatments billed under your care.
+    </div>
+}
+
+@if (!string.IsNullOrWhiteSpace(_statusMessage))
+{
+    <div class="alert @(_isError ? "alert-danger" : "alert-success")" role="alert">
+        @_statusMessage
+    </div>
+}
+
+<div class="row g-4">
+    <div class="col-12 col-lg-5">
+        <div class="card">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <span>@(_isEditMode ? "Edit Billing Record" : "Create Billing Record")</span>
+                @if (_isEditMode)
+                {
+                    <button class="btn btn-sm btn-outline-secondary" @onclick="ResetForm" disabled="@_isSaving">New</button>
+                }
+            </div>
+            <div class="card-body">
+                <EditForm Model="_form" OnValidSubmit="HandleSaveAsync" FormName="@_formName">
+                    <DataAnnotationsValidator />
+                    <ValidationSummary />
+
+                    <div class="mb-3">
+                        <label class="form-label">Bill Id</label>
+                        <InputNumber class="form-control" @bind-Value="_form.BillId" disabled />
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label">Doctor</label>
+                        @if (_isDoctorRole)
+                        {
+                            <input class="form-control" value="@GetDoctorName(_form.DoctorId)" disabled />
+                        }
+                        else
+                        {
+                            <InputSelect class="form-select" @bind-Value="_form.DoctorId" disabled="@_isSaving">
+                                <option value="0">Select doctor</option>
+                                @foreach (var doctor in _doctors)
+                                {
+                                    <option value="@doctor.DoctorId">@doctor.Name (@doctor.Specialty)</option>
+                                }
+                            </InputSelect>
+                        }
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label">Patient</label>
+                        <InputSelect class="form-select" @bind-Value="_form.PatientId" disabled="@_isSaving">
+                            <option value="0">Select patient</option>
+                            @foreach (var patient in _patients)
+                            {
+                                <option value="@patient.PatientId">@patient.Name</option>
+                            }
+                        </InputSelect>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label">Bill Price</label>
+                        <InputNumber class="form-control"
+                                     Value="_price"
+                                     ValueChanged="@((decimal? value) => OnPriceChanged(value))"
+                                     ValueExpression="@(() => _price)"
+                                     step="0.01"
+                                     disabled="@_isSaving" />
+                    </div>
+
+                    <div class="mb-3 mt-3">
+                        <label class="form-label">Bill Amount</label>
+                        <input class="form-control" value="@CalculatedAmountDisplay" disabled />
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label">Doctor Share (60%)</label>
+                        <input class="form-control" value="@CalculatedDoctorShareDisplay" disabled />
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label">Clinic Share (40%)</label>
+                        <input class="form-control" value="@CalculatedClinicShareDisplay" disabled />
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label">Status</label>
+                        <InputSelect class="form-select" @bind-Value="_form.Status" disabled="@_isSaving">
+                            @foreach (var status in BillStatusOptions)
+                            {
+                                <option value="@status">@status</option>
+                            }
+                        </InputSelect>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label">Bill Date</label>
+                        <InputDate class="form-control" @bind-Value="_form.BillDate" disabled="@_isSaving" />
+                    </div>
+
+                    @if (_form.Status.Equals("Paid", StringComparison.OrdinalIgnoreCase))
+                    {
+                        <div class="mb-3">
+                            <label class="form-label">Paid Date</label>
+                            <InputDate class="form-control" @bind-Value="_form.PaidDate" disabled="@_isSaving" />
+                        </div>
+                    }
+
+                    <div class="d-flex flex-wrap gap-2">
+                        <button type="submit" class="btn btn-primary" disabled="@_isSaving">@(_isSaving ? "Saving..." : (_isEditMode ? "Update" : "Create"))</button>
+                        <button type="button" class="btn btn-outline-secondary" @onclick="ResetForm" disabled="@_isSaving">Reset</button>
+                        @if (_form.Status.Equals("Paid", StringComparison.OrdinalIgnoreCase))
+                        {
+                            <button type="button" class="btn btn-outline-success" @onclick="PrintInvoiceAsync" disabled="@(!_canPrintInvoice || _isSaving)">Print Invoice</button>
+                        }
+                    </div>
+                </EditForm>
+            </div>
+        </div>
+
+        <div class="card print-area mb-4">
+            <div class="card-body p-4">
+                <div class="invoice-header mb-4">
+                    <div>
+                        <div class="invoice-brand">OPD Clinic</div>
+                        <div class="invoice-address">123 Health Drive, Wellness City, XY 90001</div>
+                        <div class="invoice-contact">Phone: (555) 123-4567 | Email: billing@opdclinic.local</div>
+                    </div>
+                    <div class="text-end">
+                        <span class="invoice-title">Invoice</span>
+                        <div class="invoice-meta">#@_form.BillId</div>
+                        <div class="invoice-meta">Date: @_form.BillDate.ToString("yyyy-MM-dd")</div>
+                        <div class="invoice-status badge @(_form.Status.Equals("Paid", StringComparison.OrdinalIgnoreCase) ? "bg-success" : "bg-secondary")">@_form.Status</div>
+                    </div>
+                </div>
+
+                <div class="invoice-body mb-4">
+                    <div class="row mb-3">
+                        <div class="col-6">
+                            <div class="invoice-label">Bill To</div>
+                            <div class="invoice-value">@GetPatientName(_form.PatientId)</div>
+                        </div>
+                        <div class="col-6 text-end">
+                            <div class="invoice-label">Physician</div>
+                            <div class="invoice-value">@GetDoctorName(_form.DoctorId)</div>
+                        </div>
+                    </div>
+
+                    <div class="table-responsive">
+                        <table class="table invoice-table mb-0">
+                            <thead>
+                                <tr>
+                                    <th>Description</th>
+                                    <th class="text-end">Amount</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td>Consultation / treatment fees</td>
+                                    <td class="text-end">@_form.BillAmount.ToString("C")</td>
+                                </tr>
+                                <tr>
+                                    <td>Doctor Share (60%)</td>
+                                    <td class="text-end">@CalculatedDoctorShareDisplay</td>
+                                </tr>
+                                <tr>
+                                    <td>Clinic Share (40%)</td>
+                                    <td class="text-end">@CalculatedClinicShareDisplay</td>
+                                </tr>
+                            </tbody>
+                            <tfoot>
+                                <tr>
+                                    <th>Total Due</th>
+                                    <th class="text-end">@_form.BillAmount.ToString("C")</th>
+                                </tr>
+                            </tfoot>
+                        </table>
+                    </div>
+                </div>
+
+                <div class="invoice-footer pt-4 border-top">
+                    <div class="row">
+                        <div class="col-8">
+                            <div class="invoice-note">Thank you for choosing OPD Clinic for your healthcare needs. Please retain this invoice for your records.</div>
+                        </div>
+                        <div class="col-4 text-end">
+                            <div class="invoice-label">Paid Date</div>
+                            <div>@(_form.PaidDate.HasValue ? _form.PaidDate.Value.ToString("yyyy-MM-dd") : "N/A")</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-12 col-lg-7">
+        <div class="card">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <span>Billing Records</span>
+                <button class="btn btn-sm btn-outline-primary" @onclick="LoadDataAsync" disabled="@_isLoading">Refresh</button>
+            </div>
+            <div class="card-body p-0">
+                <div class="p-3">
+                    <div class="row g-3 align-items-end">
+                        <div class="col-12 col-md-6">
+                            <label class="form-label">Filter by patient</label>
+                            <InputSelect class="form-select" @bind-Value="_filterPatientId" disabled="@_isLoading">
+                                <option value="0">All patients</option>
+                                @foreach (var patient in _patients)
+                                {
+                                    <option value="@patient.PatientId">@patient.Name</option>
+                                }
+                            </InputSelect>
+                        </div>
+                        <div class="col-12 col-md-6 text-md-end">
+                            <small class="text-muted">Showing @FilteredBills.Count() out of @_bills.Count bills</small>
+                        </div>
+                    </div>
+                </div>
+
+                @if (_isLoading)
+                {
+                    <p class="m-3">Loading billing records...</p>
+                }
+                else if (!FilteredBills.Any())
+                {
+                    <p class="m-3">No billing records found.</p>
+                }
+                else
+                {
+                    @if (_isDoctorRole)
+                    {
+                        <div class="row g-3 mb-3">
+                            <div class="col-12 col-md-6 col-xl-3">
+                                <div class="card border-primary h-100">
+                                    <div class="card-body">
+                                        <h6 class="card-title">Total Bills</h6>
+                                        <p class="card-text display-6 mb-0">@DoctorTotalBills</p>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="col-12 col-md-6 col-xl-3">
+                                <div class="card border-success h-100">
+                                    <div class="card-body">
+                                        <h6 class="card-title">Total Revenue</h6>
+                                        <p class="card-text display-6 mb-0">@DoctorTotalAmount.ToString("C")</p>
+                                        <small class="text-muted">Your Share: @DoctorTotalShare.ToString("C")</small>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="col-12 col-md-6 col-xl-3">
+                                <div class="card border-info h-100">
+                                    <div class="card-body">
+                                        <h6 class="card-title">Total Doctor Share Revenue</h6>
+                                        <p class="card-text display-6 mb-0 text-primary">@DoctorTotalShare.ToString("C")</p>
+                                        <small class="text-muted">60% of all bill amounts</small>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="col-12 col-md-6 col-xl-3">
+                                <div class="card border-success h-100">
+                                    <div class="card-body">
+                                        <h6 class="card-title">Paid</h6>
+                                        <p class="card-text display-6 mb-0">@DoctorPaidAmount.ToString("C")</p>
+                                        <small class="text-muted">Your Share: @DoctorPaidShare.ToString("C")</small>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="col-12 col-md-6 col-xl-3">
+                                <div class="card border-warning h-100">
+                                    <div class="card-body">
+                                        <h6 class="card-title">Balance Amount</h6>
+                                        <p class="card-text display-6 mb-0">@DoctorBalanceAmount.ToString("C")</p>
+                                        <small class="text-muted">Your Share: @DoctorBalanceShare.ToString("C")</small>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="col-12 col-md-6 col-xl-3">
+                                <div class="card border-info h-100">
+                                    <div class="card-body">
+                                        <h6 class="card-title">Patients Treated</h6>
+                                        <p class="card-text display-6 mb-0">@DoctorUniquePatients</p>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    }
+                    else if (_isStaffOrAdmin)
+                    {
+                        <div class="row g-3 mb-3">
+                            <div class="col-12 col-md-6 col-xl-3">
+                                <div class="card border-primary h-100">
+                                    <div class="card-body">
+                                        <h6 class="card-title">Total Bills</h6>
+                                        <p class="card-text display-6 mb-0">@_bills.Count</p>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="col-12 col-md-6 col-xl-3">
+                                <div class="card border-success h-100">
+                                    <div class="card-body">
+                                        <h6 class="card-title">Total Revenue</h6>
+                                        <p class="card-text display-6 mb-0">@_bills.Sum(b => b.BillAmount).ToString("C")</p>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="col-12 col-md-6 col-xl-3">
+                                <div class="card border-info h-100">
+                                    <div class="card-body">
+                                        <h6 class="card-title">Total Doctor Share Revenue</h6>
+                                        <p class="card-text display-6 mb-0 text-primary">@AdminTotalDoctorShare.ToString("C")</p>
+                                        <small class="text-muted">60% of all bill amounts</small>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="col-12 col-md-6 col-xl-3">
+                                <div class="card border-secondary h-100">
+                                    <div class="card-body">
+                                        <h6 class="card-title">Total Admin Share Revenue</h6>
+                                        <p class="card-text display-6 mb-0 text-warning">@AdminTotalShare.ToString("C")</p>
+                                        <small class="text-muted">40% of all bill amounts</small>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="col-12 col-md-6 col-xl-3">
+                                <div class="card border-success h-100">
+                                    <div class="card-body">
+                                        <h6 class="card-title">Paid Bills</h6>
+                                        <p class="card-text display-6 mb-0">@_bills.Count(b => b.Status.Equals("Paid", StringComparison.OrdinalIgnoreCase))</p>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="col-12 col-md-6 col-xl-3">
+                                <div class="card border-warning h-100">
+                                    <div class="card-body">
+                                        <h6 class="card-title">Balance Amount</h6>
+                                        <p class="card-text display-6 mb-0">@AdminBalanceAmount.ToString("C")</p>
+                                        <small class="text-muted">Total revenue minus paid revenue</small>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="col-12 col-md-6 col-xl-3">
+                                <div class="card border-secondary h-100">
+                                    <div class="card-body">
+                                        <h6 class="card-title">Admin Share Balance</h6>
+                                        <p class="card-text display-6 mb-0 text-warning">@AdminBalanceShare.ToString("C")</p>
+                                        <small class="text-muted">40% of unpaid revenue</small>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="col-12 col-md-6 col-xl-3">
+                                <div class="card border-info h-100">
+                                    <div class="card-body">
+                                        <h6 class="card-title">Total Doctors</h6>
+                                        <p class="card-text display-6 mb-0">@_doctors.Count</p>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    }
+                    <div class="table-responsive">
+                        <table class="table table-striped table-hover mb-0">
+                            <thead>
+                                <tr>
+                                    <th>Id</th>
+                                    <th>Patient</th>
+                                    <th>Doctor</th>
+                                    <th>Amount</th>
+                                    <th>Doctor Share</th>
+                                    <th>Status</th>
+                                    <th>Bill Date</th>
+                                    <th>Paid Date</th>
+                                    <th class="text-end">Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var item in FilteredBills.OrderByDescending(b => b.BillDate).ThenByDescending(b => b.BillId))
+                                {
+                                    <tr>
+                                        <td>@item.BillId</td>
+                                        <td>@GetPatientName(item.PatientId)</td>
+                                        <td>@GetDoctorName(item.DoctorId)</td>
+                                        <td>@item.BillAmount.ToString("C")</td>
+                                        <td>@((item.BillAmount * 0.60m).ToString("C"))</td>
+                                        <td>@item.Status</td>
+                                        <td>@item.BillDate.ToString("yyyy-MM-dd")</td>
+                                        <td>@(item.PaidDate.HasValue ? item.PaidDate.Value.ToString("yyyy-MM-dd") : "—")</td>
+                                        <td class="text-end">
+                                            @if (item.Status.Equals("Paid", StringComparison.OrdinalIgnoreCase))
+                                            {
+                                                <button class="btn btn-sm btn-outline-success" @onclick="() => PrintRowInvoiceAsync(item)" disabled="@_isSaving">Print</button>
+                                            }
+                                            else
+                                            {
+                                                <button class="btn btn-sm btn-outline-secondary me-1" @onclick="() => StartEdit(item)" disabled="@_isSaving">Edit</button>
+                                                <button class="btn btn-sm btn-outline-danger" @onclick="() => DeleteAsync(item.BillId)" disabled="@_isSaving">Delete</button>
+                                            }
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    private readonly List<BillingModel> _bills = new();
+    private readonly List<DoctorModel> _doctors = new();
+    private readonly List<PatientModel> _patients = new();
+    private BillingModel _form = new();
+    private bool _isLoading;
+    private bool _isSaving;
+    private bool _isError;
+    private bool _isEditMode;
+    private bool _isDoctorRole;
+    private bool _isStaffOrAdmin;
+    private string _statusMessage = string.Empty;
+    private string _formName = "BillingForm";
+    private decimal? _price;
+    private int _filterPatientId;
+    private int? _loggedInDoctorId;
+    private int? _loggedInUserId;
+    private string _loggedInEmail = string.Empty;
+
+    private static readonly string[] BillStatusOptions = new[] { "Pending", "Paid", "Cancelled" };
+
+    private int DoctorTotalBills => FilteredBills.Count();
+    private decimal DoctorTotalAmount => FilteredBills.Sum(b => b.BillAmount);
+    private decimal DoctorTotalShare => FilteredBills.Sum(b => b.BillAmount * 0.60m);
+    private decimal DoctorPaidAmount => FilteredBills.Where(b => b.Status.Equals("Paid", StringComparison.OrdinalIgnoreCase)).Sum(b => b.BillAmount);
+    private decimal DoctorPaidShare => FilteredBills.Where(b => b.Status.Equals("Paid", StringComparison.OrdinalIgnoreCase)).Sum(b => b.BillAmount * 0.60m);
+    private decimal DoctorBalanceAmount => DoctorTotalAmount - DoctorPaidAmount;
+    private decimal DoctorBalanceShare => DoctorTotalShare - DoctorPaidShare;
+    private int DoctorUniquePatients => FilteredBills.Select(b => b.PatientId).Distinct().Count();
+
+    private decimal AdminTotalShare => _bills.Sum(b => b.BillAmount * 0.40m);
+    private decimal AdminTotalDoctorShare => _bills.Sum(b => b.BillAmount * 0.60m);
+    private decimal AdminPaidShare => _bills.Where(b => b.Status.Equals("Paid", StringComparison.OrdinalIgnoreCase)).Sum(b => b.BillAmount * 0.40m);
+    private decimal AdminBalanceAmount => _bills.Sum(b => b.BillAmount) - _bills.Where(b => b.Status.Equals("Paid", StringComparison.OrdinalIgnoreCase)).Sum(b => b.BillAmount);
+    private decimal AdminBalanceShare => AdminTotalShare - AdminPaidShare;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!await EnsureBearerTokenAsync())
+        {
+            return;
+        }
+
+        await ResolveRoleAsync();
+        await LoadDataAsync();
+    }
+
+    private async Task ResolveRoleAsync()
+    {
+        var authState = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+        var user = authState.User;
+
+        _loggedInEmail = user.Claims.FirstOrDefault(c => c.Type == ClaimTypes.Email || c.Type == "email")?.Value ?? string.Empty;
+        var userIdClaim = user.Claims.FirstOrDefault(c => c.Type == ClaimTypes.NameIdentifier || c.Type == "sub");
+        _loggedInUserId = int.TryParse(userIdClaim?.Value, out var userId) ? userId : null;
+
+        var role = user.Claims.FirstOrDefault(c => c.Type == ClaimTypes.Role || c.Type == "role")?.Value ?? string.Empty;
+        _isDoctorRole = role.Equals("Doctor", StringComparison.OrdinalIgnoreCase);
+        _isStaffOrAdmin = role.Equals("Admin", StringComparison.OrdinalIgnoreCase) || role.Equals("Staff", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private async Task<bool> EnsureBearerTokenAsync()
+    {
+        var token = await TokenStorageService.GetTokenAsync();
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            Navigation.NavigateTo("/login", forceLoad: false);
+            return false;
+        }
+
+        Http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return true;
+    }
+
+    private async Task LoadDataAsync()
+    {
+        _isLoading = true;
+        _statusMessage = string.Empty;
+
+        try
+        {
+            if (!await EnsureBearerTokenAsync())
+            {
+                return;
+            }
+
+            var billingTask = Http.GetFromJsonAsync<List<BillingModel>>("api/billing");
+            var doctorsTask = Http.GetFromJsonAsync<List<DoctorModel>>("api/doctor");
+            var patientsTask = Http.GetFromJsonAsync<List<PatientModel>>("api/patient");
+
+            await Task.WhenAll(billingTask!, doctorsTask!, patientsTask!);
+
+            _doctors.Clear();
+            _doctors.AddRange((doctorsTask.Result ?? new List<DoctorModel>()).OrderBy(d => d.Name));
+
+            ResolveLoggedInDoctor();
+
+            var allPatients = patientsTask.Result ?? new List<PatientModel>();
+            _patients.Clear();
+            if (_isDoctorRole && _loggedInDoctorId.HasValue)
+            {
+                _patients.AddRange(allPatients.Where(p => p.DoctorId == _loggedInDoctorId.Value).OrderBy(p => p.Name));
+            }
+            else
+            {
+                _patients.AddRange(allPatients.OrderBy(p => p.Name));
+            }
+
+            var allBills = billingTask.Result ?? new List<BillingModel>();
+            _bills.Clear();
+            if (_isDoctorRole && _loggedInDoctorId.HasValue)
+            {
+                _bills.AddRange(allBills.Where(b => b.DoctorId == _loggedInDoctorId.Value).OrderByDescending(b => b.BillDate).ThenByDescending(b => b.BillId));
+            }
+            else
+            {
+                _bills.AddRange(allBills.OrderByDescending(b => b.BillDate).ThenByDescending(b => b.BillId));
+            }
+
+            if (!_isEditMode)
+            {
+                ResetForm();
+            }
+        }
+        catch
+        {
+            ShowError("Failed to load billing information.");
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+    private async Task HandleSaveAsync()
+    {
+        if (_form.PatientId <= 0)
+        {
+            ShowError("Please select a patient before saving.");
+            return;
+        }
+
+        if (_isDoctorRole)
+        {
+            if (!_loggedInDoctorId.HasValue)
+            {
+                ShowError("Unable to resolve the logged-in doctor profile.");
+                return;
+            }
+
+            _form.DoctorId = _loggedInDoctorId.Value;
+        }
+
+        if (_form.DoctorId <= 0)
+        {
+            ShowError("Please select a doctor before saving.");
+            return;
+        }
+
+        _isSaving = true;
+        _statusMessage = string.Empty;
+        _form.BillAmount = CalculateBillAmount(_price);
+
+        try
+        {
+            if (!await EnsureBearerTokenAsync())
+            {
+                return;
+            }
+
+            if (_form.Status.Equals("Paid", StringComparison.OrdinalIgnoreCase) && _form.PaidDate is null)
+            {
+                _form.PaidDate = _form.BillDate;
+            }
+
+            var request = new
+            {
+                Billing = _form,
+                Quantity = 1,
+                Price = _price ?? 0m
+            };
+
+            HttpResponseMessage response;
+            if (_isEditMode)
+            {
+                response = await Http.PutAsJsonAsync($"api/billing/{_form.BillId}", request);
+            }
+            else
+            {
+                response = await Http.PostAsJsonAsync("api/billing", request);
+            }
+
+            if (!response.IsSuccessStatusCode)
+            {
+                var details = await response.Content.ReadAsStringAsync();
+                ShowError($"Unable to save billing record. {details}");
+                return;
+            }
+
+            _isError = false;
+            _statusMessage = _isEditMode ? "Billing record updated successfully." : "Billing record created successfully.";
+            await LoadDataAsync();
+            ResetForm();
+        }
+        catch
+        {
+            ShowError("Unexpected error while saving the billing record.");
+        }
+        finally
+        {
+            _isSaving = false;
+        }
+    }
+
+    private void StartEdit(BillingModel item)
+    {
+        _isEditMode = true;
+        _formName = "BillingEditForm";
+        _statusMessage = string.Empty;
+
+        _form = new BillingModel
+        {
+            BillId = item.BillId,
+            PatientId = item.PatientId,
+            DoctorId = (_isDoctorRole && _loggedInDoctorId.HasValue)
+                ? _loggedInDoctorId.Value
+                : item.DoctorId,
+            BillAmount = item.BillAmount,
+            Status = item.Status,
+            BillDate = item.BillDate,
+            PaidDate = item.PaidDate
+        };
+
+        _price = item.BillAmount;
+    }
+
+    private async Task DeleteAsync(int billId)
+    {
+        _statusMessage = string.Empty;
+        _isSaving = true;
+
+        try
+        {
+            if (!await EnsureBearerTokenAsync())
+            {
+                return;
+            }
+
+            var response = await Http.DeleteAsync($"api/billing/{billId}");
+            if (!response.IsSuccessStatusCode)
+            {
+                var details = await response.Content.ReadAsStringAsync();
+                ShowError($"Unable to delete billing record. {details}");
+                return;
+            }
+
+            _isError = false;
+            _statusMessage = "Billing record deleted successfully.";
+            await LoadDataAsync();
+            ResetForm();
+        }
+        catch
+        {
+            ShowError("Unexpected error while deleting the billing record.");
+        }
+        finally
+        {
+            _isSaving = false;
+        }
+    }
+
+    private void ResetForm()
+    {
+        _isEditMode = false;
+        _formName = "BillingForm";
+        _statusMessage = string.Empty;
+        _price = null;
+
+        _form = new BillingModel
+        {
+            BillId = GetNextBillId(),
+            PatientId = _patients.FirstOrDefault()?.PatientId ?? 0,
+            DoctorId = _isDoctorRole && _loggedInDoctorId.HasValue ? _loggedInDoctorId.Value : (_doctors.FirstOrDefault()?.DoctorId ?? 0),
+            BillAmount = 0m,
+            Status = "Pending",
+            BillDate = DateTime.Today,
+            PaidDate = null
+        };
+    }
+
+    private void ResolveLoggedInDoctor()
+    {
+        if (!_isDoctorRole)
+        {
+            _loggedInDoctorId = null;
+            return;
+        }
+
+        if (_loggedInUserId.HasValue)
+        {
+            _loggedInDoctorId = _doctors.FirstOrDefault(d => d.UserId.HasValue && d.UserId.Value == _loggedInUserId.Value)?.DoctorId;
+            if (_loggedInDoctorId.HasValue)
+            {
+                return;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(_loggedInEmail))
+        {
+            _loggedInDoctorId = _doctors.FirstOrDefault(d => d.Email.Equals(_loggedInEmail, StringComparison.OrdinalIgnoreCase))?.DoctorId;
+        }
+    }
+
+    private int GetNextBillId()
+    {
+        return _bills.Count == 0 ? 1 : _bills.Max(b => b.BillId) + 1;
+    }
+
+    private string GetDoctorName(int doctorId)
+    {
+        return _doctors.FirstOrDefault(d => d.DoctorId == doctorId)?.Name ?? $"Doctor #{doctorId}";
+    }
+
+    private string GetPatientName(int patientId)
+    {
+        return _patients.FirstOrDefault(p => p.PatientId == patientId)?.Name ?? $"Patient #{patientId}";
+    }
+
+    private decimal CalculateBillAmount(decimal? price)
+    {
+        return decimal.Round(price ?? 0m, 2, MidpointRounding.AwayFromZero);
+    }
+
+    private void OnPriceChanged(decimal? price)
+    {
+        _price = price ?? 0m;
+        _form.BillAmount = CalculateBillAmount(_price);
+    }
+
+    private string CalculatedAmountDisplay => _form.BillAmount.ToString("C");
+
+    private string CalculatedDoctorShareDisplay => (_form.BillAmount * 0.60m).ToString("C");
+
+    private string CalculatedClinicShareDisplay => (_form.BillAmount * 0.40m).ToString("C");
+
+    private IEnumerable<BillingModel> FilteredBills => _filterPatientId > 0
+        ? _bills.Where(b => b.PatientId == _filterPatientId)
+        : _bills;
+
+    private bool _canPrintInvoice => _form.BillId > 0 && _form.PatientId > 0 && _form.DoctorId > 0 && _form.Status.Equals("Paid", StringComparison.OrdinalIgnoreCase);
+
+    private async Task PrintInvoiceAsync()
+    {
+        if (!_canPrintInvoice)
+        {
+            ShowError("Please select or create a billing record before printing.");
+            return;
+        }
+
+        await JS.InvokeVoidAsync("window.print");
+    }
+
+    private async Task PrintRowInvoiceAsync(BillingModel item)
+    {
+        _form = new BillingModel
+        {
+            BillId = item.BillId,
+            PatientId = item.PatientId,
+            DoctorId = item.DoctorId,
+            BillAmount = item.BillAmount,
+            Status = item.Status,
+            BillDate = item.BillDate,
+            PaidDate = item.PaidDate
+        };
+
+        _price = item.BillAmount;
+
+        await JS.InvokeVoidAsync("window.print");
+    }
+
+    private void ShowError(string message)
+    {
+        _isError = true;
+        _statusMessage = message;
+    }
+}
+
+<style>
+    .invoice-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 1rem;
+        border-bottom: 2px solid #dee2e6;
+        padding-bottom: 1rem;
+    }
+
+    .invoice-brand {
+        font-size: 1.5rem;
+        font-weight: 700;
+    }
+
+    .invoice-address,
+    .invoice-contact,
+    .invoice-label,
+    .invoice-note,
+    .invoice-meta {
+        font-size: 0.95rem;
+    }
+
+    .invoice-title {
+        display: block;
+        font-size: 1.75rem;
+        font-weight: 700;
+        margin-bottom: 0.25rem;
+    }
+
+    .invoice-status {
+        font-size: 0.9rem;
+        padding: 0.4rem 0.75rem;
+    }
+
+    .invoice-table th,
+    .invoice-table td {
+        border: 1px solid #dee2e6;
+        vertical-align: middle;
+    }
+
+    .invoice-table tfoot th {
+        border-top: 2px solid #dee2e6;
+    }
+
+    .invoice-footer {
+        font-size: 0.95rem;
+        color: #495057;
+    }
+
+    .invoice-note {
+        max-width: 70%;
+    }
+
+    .print-area {
+        border: 1px solid #dee2e6;
+        box-shadow: 0 0.5rem 1rem rgba(0,0,0,0.075);
+    }
+
+    @@media print {
+        body * {
+            visibility: hidden;
+        }
+
+        .print-area, .print-area * {
+            visibility: visible;
+        }
+
+        .print-area {
+            position: absolute;
+            left: 0;
+            top: 0;
+            width: 100%;
+            box-shadow: none;
+            border: none;
+        }
+
+        .no-print {
+            display: none !important;
+        }
+    }
+</style>

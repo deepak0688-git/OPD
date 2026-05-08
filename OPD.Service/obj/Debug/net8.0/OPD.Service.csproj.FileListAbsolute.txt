@@ -1,0 +1,17 @@
+D:\OPD\OPD.Service\bin\Debug\net8.0\OPD.Service.deps.json
+D:\OPD\OPD.Service\bin\Debug\net8.0\OPD.Service.dll
+D:\OPD\OPD.Service\bin\Debug\net8.0\OPD.Service.pdb
+D:\OPD\OPD.Service\bin\Debug\net8.0\OPD.Domain.dll
+D:\OPD\OPD.Service\bin\Debug\net8.0\OPD.Infrastructure.dll
+D:\OPD\OPD.Service\bin\Debug\net8.0\OPD.Domain.pdb
+D:\OPD\OPD.Service\bin\Debug\net8.0\OPD.Infrastructure.pdb
+D:\OPD\OPD.Service\obj\Debug\net8.0\OPD.Service.csproj.AssemblyReference.cache
+D:\OPD\OPD.Service\obj\Debug\net8.0\OPD.Service.GeneratedMSBuildEditorConfig.editorconfig
+D:\OPD\OPD.Service\obj\Debug\net8.0\OPD.Service.AssemblyInfoInputs.cache
+D:\OPD\OPD.Service\obj\Debug\net8.0\OPD.Service.AssemblyInfo.cs
+D:\OPD\OPD.Service\obj\Debug\net8.0\OPD.Service.csproj.CoreCompileInputs.cache
+D:\OPD\OPD.Service\obj\Debug\net8.0\OPD.Serv.9AC8A7D4.Up2Date
+D:\OPD\OPD.Service\obj\Debug\net8.0\OPD.Service.dll
+D:\OPD\OPD.Service\obj\Debug\net8.0\refint\OPD.Service.dll
+D:\OPD\OPD.Service\obj\Debug\net8.0\OPD.Service.pdb
+D:\OPD\OPD.Service\obj\Debug\net8.0\ref\OPD.Service.dll

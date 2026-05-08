@@ -1,0 +1,6 @@
+D:\OPD\OPD.UI\obj\Debug\net8.0\rpswa.dswa.cache.json
+D:\OPD\OPD.UI\obj\Debug\net8.0\OPD.UI.GeneratedMSBuildEditorConfig.editorconfig
+D:\OPD\OPD.UI\obj\Debug\net8.0\OPD.UI.AssemblyInfoInputs.cache
+D:\OPD\OPD.UI\obj\Debug\net8.0\OPD.UI.AssemblyInfo.cs
+D:\OPD\OPD.UI\obj\Debug\net8.0\OPD.UI.csproj.CoreCompileInputs.cache
+D:\OPD\OPD.UI\obj\Debug\net8.0\OPD.UI.MvcApplicationPartsAssemblyInfo.cache

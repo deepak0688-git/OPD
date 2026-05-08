@@ -1,0 +1,17 @@
+D:\OPD\OPD.Infrastructure\obj\Debug\net8.0\OPD.Infrastructure.csproj.AssemblyReference.cache
+D:\OPD\OPD.Infrastructure\obj\Debug\net8.0\OPD.Infrastructure.GeneratedMSBuildEditorConfig.editorconfig
+D:\OPD\OPD.Infrastructure\obj\Debug\net8.0\OPD.Infrastructure.AssemblyInfoInputs.cache
+D:\OPD\OPD.Infrastructure\obj\Debug\net8.0\OPD.Infrastructure.AssemblyInfo.cs
+D:\OPD\OPD.Infrastructure\obj\Debug\net8.0\OPD.Infrastructure.csproj.CoreCompileInputs.cache
+D:\OPD\OPD.Infrastructure\bin\Debug\net8.0\OPD.Infrastructure.deps.json
+D:\OPD\OPD.Infrastructure\bin\Debug\net8.0\OPD.Infrastructure.runtimeconfig.json
+D:\OPD\OPD.Infrastructure\bin\Debug\net8.0\OPD.Infrastructure.dll
+D:\OPD\OPD.Infrastructure\bin\Debug\net8.0\OPD.Infrastructure.pdb
+D:\OPD\OPD.Infrastructure\bin\Debug\net8.0\OPD.Domain.dll
+D:\OPD\OPD.Infrastructure\bin\Debug\net8.0\OPD.Domain.pdb
+D:\OPD\OPD.Infrastructure\obj\Debug\net8.0\OPD.Infr.2490ACF9.Up2Date
+D:\OPD\OPD.Infrastructure\obj\Debug\net8.0\OPD.Infrastructure.dll
+D:\OPD\OPD.Infrastructure\obj\Debug\net8.0\refint\OPD.Infrastructure.dll
+D:\OPD\OPD.Infrastructure\obj\Debug\net8.0\OPD.Infrastructure.pdb
+D:\OPD\OPD.Infrastructure\obj\Debug\net8.0\OPD.Infrastructure.genruntimeconfig.cache
+D:\OPD\OPD.Infrastructure\obj\Debug\net8.0\ref\OPD.Infrastructure.dll
